@@ -1,0 +1,39 @@
+{
+  "name": "memories",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=26"
+  },
+  "scripts": {
+    "dev": "node --watch --env-file=.env server/index.ts & vite --host",
+    "build": "tsc --noEmit && vite build",
+    "start": "node --env-file=.env server/index.ts",
+    "typecheck": "tsc --noEmit",
+    "import": "node --env-file=.env scripts/import.ts"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.9",
+    "exifreader": "^4.54.0",
+    "hono": "^4.13.19",
+    "sharp": "^0.35.5"
+  },
+  "devDependencies": {
+    "@tanstack/react-query": "^5.108.0",
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vite-pwa/assets-generator": "^2.0.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.8",
+    "vite-plugin-pwa": "^2.0.0",
+    "workbox-build": "^7.4.1",
+    "workbox-window": "^7.4.1",
+    "wouter": "^3.13.0",
+    "yet-another-react-lightbox": "^3.33.1"
+  }
+}
