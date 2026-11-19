@@ -1,8 +1,19 @@
 {{define "content"}}
 {{template "topbar" .}}
 <main class="feed">
+  <form class="filters" method="get" action="{{.Action}}">
+    <input type="search" name="q" value="{{.Query}}" placeholder="Search memories" aria-label="Search memories" enterkeyhint="search">
+    <select name="month" aria-label="Month">
+      <option value="">All months</option>
+      {{range .Months}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}
+    </select>
+    <button class="btn btn-quiet" type="submit">Search</button>
+  </form>
+  {{if .Tag}}<p class="active-tag">Tagged <strong>#{{.Tag}}</strong> · <a href="/">Show all</a></p>{{end}}
   {{if .Items}}
     {{template "feed_page" .}}
+  {{else if .Filtered}}
+    <p class="empty">No memories match. <a href="/">Show all</a></p>
   {{else}}
     <p class="empty">No memories yet. <a href="/new">Add your first one.</a></p>
   {{end}}
@@ -29,5 +40,5 @@
     {{template "tags" .Tags}}
   </article>
 {{end}}
-{{if .Next}}<div class="more" hx-get="/?after={{.Next | urlquery}}" hx-trigger="revealed" hx-swap="outerHTML">Loading…</div>{{end}}
+{{if .Next}}<div class="more" hx-get="{{.Next}}" hx-trigger="revealed" hx-swap="outerHTML">Loading…</div>{{end}}
 {{end}}

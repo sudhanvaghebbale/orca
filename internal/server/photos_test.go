@@ -248,7 +248,7 @@ func TestBadUploadsRejectedWithoutResidue(t *testing.T) {
 	if n := fileCount(t, e.uploads); n != 0 {
 		t.Errorf("%d files left on disk", n)
 	}
-	if list, _, _ := posts.List(t.Context(), e.db, nil, 10); len(list) != 0 {
+	if list, _, _ := posts.List(t.Context(), e.db, posts.Filter{}, nil, 10); len(list) != 0 {
 		t.Errorf("%d posts created", len(list))
 	}
 }

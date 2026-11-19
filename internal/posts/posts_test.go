@@ -148,7 +148,7 @@ func TestListPagination(t *testing.T) {
 		if pages > 5 {
 			t.Fatal("pagination did not terminate")
 		}
-		list, next, err := List(ctx, d, cursor, 2)
+		list, next, err := List(ctx, d, Filter{}, cursor, 2)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -167,7 +167,7 @@ func TestListPagination(t *testing.T) {
 	}
 
 	// A page that exactly fills the limit must not report a phantom next page.
-	if _, next, _ := List(ctx, d, nil, 5); next != nil {
+	if _, next, _ := List(ctx, d, Filter{}, nil, 5); next != nil {
 		t.Errorf("unexpected next cursor: %+v", next)
 	}
 }
@@ -219,7 +219,7 @@ func TestPostsWithPhotos(t *testing.T) {
 
 	// The feed carries photos too, in one query for the whole page.
 	other := mustCreate(t, d, "text only", "2026-01-01T00:00")
-	list, _, err := List(ctx, d, nil, 10)
+	list, _, err := List(ctx, d, Filter{}, nil, 10)
 	if err != nil || len(list) != 2 {
 		t.Fatal(list, err)
 	}
@@ -295,5 +295,164 @@ func TestUpdateOnlyRemovesOwnPhotos(t *testing.T) {
 	pa, _ := Get(ctx, d, a)
 	if len(pa.Photos) != 2 || pa.Photos[1].File != "a2" {
 		t.Errorf("appended photo missing or misordered: %+v", pa.Photos)
+	}
+}
+
+func TestMatchQuery(t *testing.T) {
+	cases := map[string]string{
+		"sunset":                  `"sunset"*`,
+		"  sun   lis ":            `"sun"* "lis"*`,
+		"road-trip":               `"road"* "trip"*`,
+		`"foo" OR (bar*`:          `"foo"* "OR"* "bar"*`, // FTS syntax becomes plain words
+		"café":                    `"café"*`,
+		"":                        "",
+		`"()*-:^`:                 "",
+		"a b c d e f g h i j k l": `"a"* "b"* "c"* "d"* "e"* "f"* "g"* "h"* "i"* "j"*`,
+	}
+	for in, want := range cases {
+		if got := matchQuery(in); got != want {
+			t.Errorf("matchQuery(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func ids(list []Post) []int64 {
+	out := make([]int64, len(list))
+	for i, p := range list {
+		out[i] = p.ID
+	}
+	return out
+}
+
+func find(t *testing.T, d *sql.DB, f Filter) []int64 {
+	t.Helper()
+	list, _, err := List(context.Background(), d, f, nil, 50)
+	if err != nil {
+		t.Fatalf("List(%+v): %v", f, err)
+	}
+	return ids(list)
+}
+
+func TestSearchAndFilters(t *testing.T) {
+	ctx, d := context.Background(), testDB(t)
+	mk := func(caption, location, date string, tags ...string) int64 {
+		id, err := Create(ctx, d, Input{Caption: caption, Location: location, Date: date, Tags: tags}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	a := mk("Sunset at the pier", "Lisbon", "2026-11-17T18:00", "beach", "golden-hour")
+	b := mk("Coffee with Ana", "Porto", "2026-10-05T09:00", "friends")
+	c := mk("Beach cleanup", "Faro", "2026-10-20T10:00", "beach", "volunteer")
+
+	for name, tc := range map[string]struct {
+		f    Filter
+		want []int64
+	}{
+		"no filter":         {Filter{}, []int64{a, c, b}},
+		"caption word":      {Filter{Query: "sunset"}, []int64{a}},
+		"prefix":            {Filter{Query: "sun"}, []int64{a}},
+		"case-insensitive":  {Filter{Query: "SUNSET"}, []int64{a}},
+		"location":          {Filter{Query: "lisbon"}, []int64{a}},
+		"tag via text":      {Filter{Query: "volunteer"}, []int64{c}},
+		"hyphenated tag":    {Filter{Query: "golden-hour"}, []int64{a}},
+		"caption and tag":   {Filter{Query: "beach"}, []int64{a, c}},
+		"all words needed":  {Filter{Query: "beach cleanup"}, []int64{c}},
+		"no match":          {Filter{Query: "zebra"}, nil},
+		"blank query":       {Filter{Query: "  "}, []int64{a, c, b}},
+		"punctuation only":  {Filter{Query: `"()`}, []int64{a, c, b}},
+		"fts syntax":        {Filter{Query: `sun OR (`}, nil}, // "OR" is just another word here
+		"tag":               {Filter{Tag: "beach"}, []int64{a, c}},
+		"unknown tag":       {Filter{Tag: "nope"}, nil},
+		"month":             {Filter{Month: "2026-10"}, []int64{c, b}},
+		"empty month":       {Filter{Month: "2026-09"}, nil},
+		"invalid month":     {Filter{Month: "2026-13"}, nil},
+		"tag and month":     {Filter{Tag: "beach", Month: "2026-10"}, []int64{c}},
+		"all three":         {Filter{Query: "cleanup", Tag: "beach", Month: "2026-10"}, []int64{c}},
+		"december rollover": {Filter{Month: "2025-12"}, nil},
+	} {
+		if got := find(t, d, tc.f); !reflect.DeepEqual(got, tc.want) && !(len(got) == 0 && len(tc.want) == 0) {
+			t.Errorf("%s: got %v, want %v", name, got, tc.want)
+		}
+	}
+
+	// The index follows edits: old words stop matching, new ones start.
+	if _, err := Update(ctx, d, a, Input{Caption: "Sunrise at the pier", Location: "Cascais", Date: "2026-11-17T18:00", Tags: []string{"morning"}}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	for q, want := range map[string][]int64{"sunset": nil, "lisbon": nil, "golden": nil, "sunrise": {a}, "cascais": {a}, "morning": {a}} {
+		if got := find(t, d, Filter{Query: q}); !reflect.DeepEqual(got, want) && !(len(got) == 0 && len(want) == 0) {
+			t.Errorf("after update, %q: got %v, want %v", q, got, want)
+		}
+	}
+
+	// ...and deletes.
+	if _, err := Delete(ctx, d, c); err != nil {
+		t.Fatal(err)
+	}
+	if got := find(t, d, Filter{Query: "cleanup"}); len(got) != 0 {
+		t.Errorf("deleted post still searchable: %v", got)
+	}
+	var n int
+	d.QueryRow(`SELECT COUNT(*) FROM posts_fts`).Scan(&n)
+	if n != 2 {
+		t.Errorf("fts rows = %d, want 2", n)
+	}
+}
+
+func TestFilteredPagination(t *testing.T) {
+	ctx, d := context.Background(), testDB(t)
+	for i := 0; i < 5; i++ {
+		mustCreate(t, d, "hit", fmt.Sprintf("2026-03-%02dT10:00", i+1), "bulk")
+		mustCreate(t, d, "miss", fmt.Sprintf("2026-03-%02dT11:00", i+1), "other")
+	}
+	var seen int
+	var cursor *Cursor
+	for pages := 0; pages < 10; pages++ {
+		list, next, err := List(ctx, d, Filter{Tag: "bulk"}, cursor, 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range list {
+			if p.Caption != "hit" {
+				t.Fatalf("filter leaked %q", p.Caption)
+			}
+			seen++
+		}
+		if next == nil {
+			break
+		}
+		cursor = next
+	}
+	if seen != 5 {
+		t.Errorf("saw %d filtered posts across pages, want 5", seen)
+	}
+}
+
+func TestMonths(t *testing.T) {
+	ctx, d := context.Background(), testDB(t)
+	mustCreate(t, d, "x", "2026-11-01T00:00", "beach")
+	mustCreate(t, d, "x", "2026-10-02T00:00", "beach")
+	mustCreate(t, d, "x", "2026-10-03T00:00")
+	mustCreate(t, d, "x", "2025-12-31T23:59")
+
+	got, err := Months(ctx, d, Filter{})
+	want := []MonthCount{{"2026-11", 1}, {"2026-10", 2}, {"2025-12", 1}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("all: %v, %v", got, err)
+	}
+	// Narrowed by tag, and its own month filter is ignored.
+	got, _ = Months(ctx, d, Filter{Tag: "beach", Month: "2026-11"})
+	if want := []MonthCount{{"2026-11", 1}, {"2026-10", 1}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("tag: %v", got)
+	}
+}
+
+func TestValidMonth(t *testing.T) {
+	for in, want := range map[string]bool{"2026-11": true, "2026-1": false, "2026-13": false, "": false, "2026-11-01": false, "abcd-ef": false} {
+		if ValidMonth(in) != want {
+			t.Errorf("ValidMonth(%q) = %v", in, !want)
+		}
 	}
 }

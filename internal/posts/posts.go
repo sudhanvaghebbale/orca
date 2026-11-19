@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 var (
@@ -413,15 +414,73 @@ func ParseCursor(s string) (Cursor, bool) {
 	return Cursor{Date: date, ID: id}, true
 }
 
-// List returns up to limit posts, newest first, starting after the cursor (nil for the first page).
-// next is nil when there are no more.
-func List(ctx context.Context, db *sql.DB, after *Cursor, limit int) (list []Post, next *Cursor, err error) {
-	query, args := selectPost, []any{}
+// Filter narrows a listing. Every field is optional and they combine with AND.
+type Filter struct {
+	Query string // free text over caption, location and tags; each word matches as a prefix
+	Tag   string // exact tag name
+	Month string // "2026-11"
+}
+
+const maxQueryWords = 10
+
+// matchQuery turns what a person typed into a safe FTS5 expression. Raw input can't go to MATCH:
+// quotes, parentheses, AND/OR/NOT and a trailing "-" are all FTS5 syntax and would error or change
+// the meaning. Splitting on anything that isn't a letter or digit leaves only plain words, each
+// quoted and matched as a prefix, so "sun lis" finds "Sunset in Lisbon".
+func matchQuery(q string) string {
+	words := strings.FieldsFunc(q, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+	if len(words) > maxQueryWords {
+		words = words[:maxQueryWords]
+	}
+	for i, w := range words {
+		words[i] = `"` + w + `"*`
+	}
+	return strings.Join(words, " ")
+}
+
+// ValidMonth reports whether s looks like "2026-11".
+func ValidMonth(s string) bool {
+	_, err := time.Parse("2006-01", s)
+	return err == nil && len(s) == 7
+}
+
+func (f Filter) where() (conds []string, args []any) {
+	if m := matchQuery(f.Query); m != "" {
+		conds = append(conds, `p.id IN (SELECT rowid FROM posts_fts WHERE posts_fts MATCH ?)`)
+		args = append(args, m)
+	}
+	if f.Tag != "" {
+		conds = append(conds, `p.id IN (SELECT pt.post_id FROM post_tags pt JOIN tags t ON t.id = pt.tag_id WHERE t.name = ?)`)
+		args = append(args, f.Tag)
+	}
+	if f.Month != "" {
+		if t, err := time.Parse("2006-01", f.Month); err == nil {
+			// Dates are "2026-11-17T14:03", so a month is a plain string range.
+			conds = append(conds, `p.date >= ? AND p.date < ?`)
+			args = append(args, f.Month, t.AddDate(0, 1, 0).Format("2006-01"))
+		} else {
+			conds = append(conds, `0`) // an invalid month matches nothing rather than everything
+		}
+	}
+	return conds, args
+}
+
+func whereSQL(conds []string) string {
+	if len(conds) == 0 {
+		return ""
+	}
+	return " WHERE (" + strings.Join(conds, ") AND (") + ")"
+}
+
+// List returns up to limit posts matching f, newest first, starting after the cursor (nil for the
+// first page). next is nil when there are no more.
+func List(ctx context.Context, db *sql.DB, f Filter, after *Cursor, limit int) (list []Post, next *Cursor, err error) {
+	conds, args := f.where()
 	if after != nil {
-		query += ` WHERE (p.date, p.id) < (?, ?)`
+		conds = append(conds, `(p.date, p.id) < (?, ?)`)
 		args = append(args, after.Date, after.ID)
 	}
-	query += ` ORDER BY p.date DESC, p.id DESC LIMIT ?`
+	query := selectPost + whereSQL(conds) + ` ORDER BY p.date DESC, p.id DESC LIMIT ?`
 	args = append(args, limit+1) // one extra row tells us whether another page exists
 
 	rows, err := db.QueryContext(ctx, query, args...)
@@ -448,4 +507,31 @@ func List(ctx context.Context, db *sql.DB, after *Cursor, limit int) (list []Pos
 		return nil, nil, err
 	}
 	return list, next, nil
+}
+
+type MonthCount struct {
+	Month string // "2026-11"
+	Count int
+}
+
+// Months lists the months that have posts matching f's query and tag, newest first, for the
+// month picker. f.Month is ignored: the picker shows the choices, not just the current one.
+func Months(ctx context.Context, db *sql.DB, f Filter) ([]MonthCount, error) {
+	f.Month = ""
+	conds, args := f.where()
+	rows, err := db.QueryContext(ctx, `SELECT substr(p.date, 1, 7) AS month, COUNT(*) FROM posts p`+whereSQL(conds)+
+		` GROUP BY month ORDER BY month DESC`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []MonthCount
+	for rows.Next() {
+		var m MonthCount
+		if err := rows.Scan(&m.Month, &m.Count); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
 }

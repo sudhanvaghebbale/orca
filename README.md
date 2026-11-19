@@ -4,7 +4,7 @@ A private, self-hosted, single-user photo journal: a feed of posts, each with ph
 location, a date and tags. Written in Go as one static binary, with server-rendered pages and
 [htmx](https://htmx.org). No Node, no npm.
 
-> Work in progress. So far: login, posts with photos, a feed and tags. See the roadmap below.
+> Work in progress. So far: login, posts with photos, a feed, tags and search. See the roadmap below.
 
 ## Run it
 
@@ -50,6 +50,16 @@ web/                 templates and static assets (embedded into the binary)
   when choosing photos in Safari, and browsers that can decode it resize it to JPEG first.
 - Images over 64 megapixels are refused.
 
+## Search and filters
+
+- The box on the feed searches captions, locations and tags (SQLite FTS5). Every word matches as a
+  prefix and all words must match, so `sun lis` finds "Sunset in Lisbon". What you type is reduced
+  to plain words first, so quotes, `OR`, `*` and parentheses can't break the query.
+- Tags are links to `/tag/<name>`. A tag page can be searched and narrowed by month too.
+- The month picker lists the months that have matching posts, with counts.
+- The search index is kept in step with posts by database triggers, and is built for existing posts
+  when the migration first runs.
+
 ## Security notes
 
 - Every route except `/login` and `/static/*` requires a session; photos will be served through guarded routes only.
@@ -61,6 +71,6 @@ web/                 templates and static assets (embedded into the binary)
 1. Skeleton and auth (done)
 2. Posts without photos (done)
 3. Photos: upload, thumbnails, EXIF, lightbox (done)
-4. Search and tag filters
+4. Search and tag filters (done)
 5. Import tool
 6. PWA and polish

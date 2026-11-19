@@ -1,6 +1,7 @@
 package db
 
 import (
+	"database/sql"
 	"path/filepath"
 	"testing"
 )
@@ -29,9 +30,40 @@ func TestOpenAppliesMigrationsIdempotently(t *testing.T) {
 	if err := Migrate(d); err != nil {
 		t.Fatalf("second Migrate: %v", err)
 	}
+	files, _ := migrationFiles.ReadDir("migrations")
 	var applied int
-	if err := d.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&applied); err != nil || applied != 1 {
-		t.Fatalf("applied = %d, %v", applied, err)
+	if err := d.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&applied); err != nil || applied != len(files) {
+		t.Fatalf("applied = %d, want %d (%v)", applied, len(files), err)
+	}
+}
+
+// Posts created before the search migration must be searchable once it runs.
+func TestSearchMigrationBackfillsExistingPosts(t *testing.T) {
+	d, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "photos.db")+"?_pragma=foreign_keys(1)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+
+	// Bring the schema to its first version by hand and add data, as an older install would have.
+	first, _ := migrationFiles.ReadFile("migrations/0001_init.sql")
+	if _, err := d.Exec(string(first)); err != nil {
+		t.Fatal(err)
+	}
+	d.Exec(`CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT '')`)
+	d.Exec(`INSERT INTO schema_migrations (version) VALUES ('0001_init')`)
+	d.Exec(`INSERT INTO posts (id, caption, location, date) VALUES (1, 'Sunset', 'Lisbon', '2026-01-01T00:00')`)
+	d.Exec(`INSERT INTO tags (id, name) VALUES (1, 'golden-hour')`)
+	d.Exec(`INSERT INTO post_tags (post_id, tag_id) VALUES (1, 1)`)
+
+	if err := Migrate(d); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{"sunset", "lisbon", "golden"} {
+		var id int
+		if err := d.QueryRow(`SELECT rowid FROM posts_fts WHERE posts_fts MATCH ?`, q).Scan(&id); err != nil || id != 1 {
+			t.Errorf("%q not found after backfill: id=%d err=%v", q, id, err)
+		}
 	}
 }
 

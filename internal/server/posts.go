@@ -7,6 +7,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -33,10 +34,21 @@ type feedItem struct {
 	More      int
 }
 
+type monthOption struct {
+	Value, Label string
+	Selected     bool
+}
+
 type feedData struct {
 	base
 	Items []feedItem
-	Next  string // cursor for the next page, empty on the last page
+	Next  string // URL of the next page (filters included), empty on the last page
+
+	Action   string // where the search form submits: "/" or "/tag/<name>"
+	Query    string
+	Tag      string
+	Months   []monthOption
+	Filtered bool
 }
 
 type originalLink struct {
@@ -90,10 +102,28 @@ func buildItems(list []posts.Post, prevMonth string) []feedItem {
 	return items
 }
 
-func (s *Server) handleFeed(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleFeed(w http.ResponseWriter, r *http.Request) { s.renderFeed(w, r, "") }
+
+func (s *Server) handleTag(w http.ResponseWriter, r *http.Request) {
+	s.renderFeed(w, r, strings.ToLower(r.PathValue("name")))
+}
+
+// renderFeed serves the feed, optionally narrowed by a tag (from the path) and by ?q= and ?month=.
+// htmx follow-up requests (?after=) get just the next page of posts.
+func (s *Server) renderFeed(w http.ResponseWriter, r *http.Request, tag string) {
+	q := r.URL.Query()
+	f := posts.Filter{Query: strings.TrimSpace(q.Get("q")), Tag: tag}
+	if m := q.Get("month"); m != "" {
+		if !posts.ValidMonth(m) {
+			http.Error(w, "Bad request", http.StatusBadRequest)
+			return
+		}
+		f.Month = m
+	}
+
 	var after *posts.Cursor
 	prevMonth := ""
-	if v := r.URL.Query().Get("after"); v != "" {
+	if v := q.Get("after"); v != "" {
 		c, ok := posts.ParseCursor(v)
 		if !ok {
 			http.Error(w, "Bad request", http.StatusBadRequest)
@@ -102,21 +132,60 @@ func (s *Server) handleFeed(w http.ResponseWriter, r *http.Request) {
 		after, prevMonth = &c, c.Date[:7]
 	}
 
-	list, next, err := posts.List(r.Context(), s.db, after, feedPageSize)
+	list, next, err := posts.List(r.Context(), s.db, f, after, feedPageSize)
 	if err != nil {
 		serverError(w, err)
 		return
 	}
-	data := feedData{Items: buildItems(list, prevMonth)}
+	path := "/"
+	if tag != "" {
+		path = "/tag/" + url.PathEscape(tag)
+	}
+	data := feedData{
+		Items: buildItems(list, prevMonth), Action: path, Query: f.Query, Tag: tag,
+		Filtered: f.Query != "" || f.Tag != "" || f.Month != "",
+	}
 	if next != nil {
-		data.Next = next.String()
+		data.Next = nextURL(path, f, next)
 	}
 
 	if after != nil && r.Header.Get("HX-Request") == "true" {
 		s.r.fragment(w, http.StatusOK, "feed", "feed_page", data)
 		return
 	}
+
+	months, err := posts.Months(r.Context(), s.db, f)
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	for _, m := range months {
+		data.Months = append(data.Months, monthOption{
+			Value:    m.Month,
+			Label:    fmt.Sprintf("%s (%d)", parseDate(m.Month+"-01T00:00").Format("January 2006"), m.Count),
+			Selected: m.Month == f.Month,
+		})
+	}
+	switch {
+	case tag != "":
+		data.Title = "#" + tag
+	case f.Query != "":
+		data.Title = "Search"
+	}
 	s.r.page(w, http.StatusOK, "feed", data)
+}
+
+// nextURL is the link the infinite-scroll sentinel follows: same page, same filters, next cursor.
+func nextURL(path string, f posts.Filter, next *posts.Cursor) string {
+	v := url.Values{}
+	if f.Query != "" {
+		v.Set("q", f.Query)
+	}
+	if f.Month != "" {
+		v.Set("month", f.Month)
+	}
+	v.Set("after", next.String())
+	return path + "?" + v.Encode()
 }
 
 func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {

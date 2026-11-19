@@ -55,6 +55,7 @@ func (s *Server) Handler() (http.Handler, error) {
 
 	protected := http.NewServeMux()
 	protected.HandleFunc("GET /{$}", s.handleFeed)
+	protected.HandleFunc("GET /tag/{name}", s.handleTag)
 	protected.HandleFunc("GET /new", s.handleNewForm)
 	protected.HandleFunc("POST /new", s.handleCreate)
 	protected.HandleFunc("GET /p/{id}", s.handlePost)

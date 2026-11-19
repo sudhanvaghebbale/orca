@@ -36,4 +36,4 @@
 </header>
 {{end}}
 
-{{define "tags"}}{{if .}}<ul class="tags">{{range .}}<li>#{{.}}</li>{{end}}</ul>{{end}}{{end}}
+{{define "tags"}}{{if .}}<ul class="tags">{{range .}}<li><a href="/tag/{{.}}">#{{.}}</a></li>{{end}}</ul>{{end}}{{end}}
