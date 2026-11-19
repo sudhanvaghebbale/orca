@@ -2,9 +2,13 @@
 package server
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
+	"io"
 	"io/fs"
 	"log/slog"
+	"mime"
 	"net/http"
 	"time"
 
@@ -26,6 +30,11 @@ type Server struct {
 	loginFailDelay time.Duration
 }
 
+func init() {
+	// Go's table has no entry for .webmanifest, so the manifest would be served as text/plain.
+	mime.AddExtensionType(".webmanifest", "application/manifest+json")
+}
+
 // base is embedded in every page's template data; layout.html reads .Title.
 type base struct{ Title string }
 
@@ -36,7 +45,15 @@ type loginData struct {
 }
 
 func New(cfg *config.Config, db *sql.DB, store *photos.Store, am *auth.Manager, assets fs.FS, dev bool) (*Server, error) {
-	r, err := newRenderer(assets, dev, "login", "feed", "post", "post_form")
+	version := "dev"
+	if !dev {
+		v, err := assetVersion(assets)
+		if err != nil {
+			return nil, err
+		}
+		version = v
+	}
+	r, err := newRenderer(assets, dev, version, "login", "feed", "post", "post_form", "error")
 	if err != nil {
 		return nil, err
 	}
@@ -68,6 +85,11 @@ func (s *Server) Handler() (http.Handler, error) {
 
 	mux := http.NewServeMux()
 	mux.Handle("GET /static/", s.staticHandler(static))
+	// The service worker must be served from the root to control the whole app.
+	mux.HandleFunc("GET /sw.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-cache") // browsers must always check for a new worker
+		http.ServeFileFS(w, r, s.assets, "static/sw.js")
+	})
 	mux.HandleFunc("GET /login", s.handleLoginPage)
 	mux.HandleFunc("POST /login", s.handleLogin)
 	mux.Handle("/", s.auth.Require(protected))
@@ -82,20 +104,22 @@ func (s *Server) Handler() (http.Handler, error) {
 func (s *Server) staticHandler(static fs.FS) http.Handler {
 	fileServer := http.StripPrefix("/static/", http.FileServerFS(static))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Embedded files carry no modification time, so there are no validators to revalidate
-		// against; "no-cache" keeps updates visible immediately and the assets are tiny.
-		if s.dev {
+		switch {
+		case s.dev:
 			w.Header().Set("Cache-Control", "no-store")
-		} else {
+		case r.URL.Query().Has("v"):
+			// Pages ask for ?v=<content hash>, so this URL's content can never change.
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		default:
+			// Embedded files carry no modification time, so there is nothing to revalidate
+			// against; "no-cache" keeps updates visible and these files are small.
 			w.Header().Set("Cache-Control", "no-cache")
 		}
 		fileServer.ServeHTTP(w, r)
 	})
 }
 
-func (s *Server) handleNotFound(w http.ResponseWriter, r *http.Request) {
-	http.Error(w, "Not found", http.StatusNotFound)
-}
+func (s *Server) handleNotFound(w http.ResponseWriter, r *http.Request) { s.notFound(w, r) }
 
 func (s *Server) handleLoginPage(w http.ResponseWriter, r *http.Request) {
 	if s.auth.Valid(r) {
@@ -135,6 +159,49 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	auth.Redirect(w, r, "/login")
 }
 
+type errorData struct {
+	base
+	Heading, Message string
+}
+
+// errorPage shows a friendly page (or a JSON error for the upload script). It is only used behind
+// the session guard, so the page can carry the normal navigation bar.
+func (s *Server) errorPage(w http.ResponseWriter, r *http.Request, status int, heading, message string) {
+	if wantsJSON(r) {
+		writeJSON(w, status, map[string]string{"error": message})
+		return
+	}
+	s.r.page(w, status, "error", errorData{base: base{heading}, Heading: heading, Message: message})
+}
+
+func (s *Server) notFound(w http.ResponseWriter, r *http.Request) {
+	s.errorPage(w, r, http.StatusNotFound, "Page not found", "There's nothing at this address. It may have been deleted.")
+}
+
+func (s *Server) internalError(w http.ResponseWriter, r *http.Request, err error) {
+	slog.Error("request failed", "method", r.Method, "path", r.URL.Path, "err", err)
+	s.errorPage(w, r, http.StatusInternalServerError, "Something went wrong", "Please try again. If it keeps happening, check the server log.")
+}
+
+// assetVersion hashes everything under static/, so asset URLs change exactly when a file does.
+func assetVersion(fsys fs.FS) (string, error) {
+	h := sha256.New()
+	err := fs.WalkDir(fsys, "static", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := fs.ReadFile(fsys, path)
+		if err != nil {
+			return err
+		}
+		io.WriteString(h, path)
+		h.Write(data)
+		return nil
+	})
+	return hex.EncodeToString(h.Sum(nil))[:10], err
+}
+
+// serverError is the last resort when even rendering a page failed.
 func serverError(w http.ResponseWriter, err error) {
 	slog.Error("render failed", "err", err)
 	http.Error(w, "Internal server error", http.StatusInternalServerError)

@@ -4,7 +4,7 @@ A private, self-hosted, single-user photo journal: a feed of posts, each with ph
 location, a date and tags. Written in Go as one static binary, with server-rendered pages and
 [htmx](https://htmx.org). No Node, no npm.
 
-> Work in progress. So far: login, posts with photos, a feed, tags, search and a bulk importer. See the roadmap below.
+Posts with photos, a month-grouped feed, tags, search, a bulk importer, and an installable PWA.
 
 ## Run it
 
@@ -22,6 +22,84 @@ make build        # bin/orca (the server) and bin/orca-import
 ```
 
 Other commands: `make test`, `make vet`. Flags: `-dev` (read `./web` from disk), `-env path/to/.env`.
+
+## Deploying
+
+Orca is one process plus a data directory (`photos.db` and `uploads/`). Put it behind HTTPS and set
+`COOKIE_SECURE=true`; the session cookie and the service worker both need it.
+
+### Docker
+
+```sh
+docker build -t orca .
+docker run -d --name orca --restart unless-stopped -p 127.0.0.1:3000:3000 \
+  -v orca-data:/data \
+  -e APP_USERNAME=me -e APP_PASSWORD='a long passphrase' \
+  -e SESSION_SECRET="$(openssl rand -base64 32)" -e COOKIE_SECURE=true \
+  orca
+```
+
+The image is about 36 MB, runs as an unprivileged user and keeps everything under `/data`. The
+importer is in it too: `docker run --rm -v orca-data:/data -v ~/Pictures:/in:ro --entrypoint /orca-import orca /in`.
+
+### systemd
+
+Copy `bin/orca` to `/usr/local/bin`, put the settings from `.env.example` in `/etc/orca.env`
+(`chmod 600`), and create `/etc/systemd/system/orca.service`:
+
+```ini
+[Unit]
+Description=Orca photo memories
+After=network.target
+
+[Service]
+User=orca
+WorkingDirectory=/var/lib/orca
+EnvironmentFile=/etc/orca.env
+ExecStart=/usr/local/bin/orca
+Restart=on-failure
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/orca
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Data then lives in `/var/lib/orca/data` (the default `./data`, relative to `WorkingDirectory`).
+
+### HTTPS reverse proxy
+
+With [Caddy](https://caddyserver.com) this is the whole config, and it gets the certificate for you:
+
+```
+orca.example.com {
+    reverse_proxy 127.0.0.1:3000
+}
+```
+
+Whatever proxy you use must **pass the original `Host` header** (nginx: `proxy_set_header Host $host;`).
+Orca rejects cross-site form posts by comparing the browser's `Origin` with `Host`, so a proxy that
+rewrites `Host` makes every login and save fail with 403. Also raise the proxy's request-size limit
+to match `MAX_UPLOAD_MB` (nginx: `client_max_body_size 300m;`).
+
+### Backups
+
+Back up the data directory and your settings. Don't just copy `photos.db` while Orca is running (recent
+writes may still be in its `-wal` file); take a consistent snapshot instead:
+
+```sh
+sqlite3 data/photos.db ".backup 'photos-backup.db'"
+rsync -a data/uploads/ backup/uploads/
+```
+
+## Install it on your phone
+
+Open the site over HTTPS and use *Add to Home Screen* (Safari) or *Install app* (Chrome). It then
+opens full-screen. A service worker caches the app's own files and every photo you view (up to 400),
+so the feed loads quickly; pages are never cached, and the photo cache is emptied when you log out.
+Offline you get a short "You're offline" page rather than your memories.
 
 ## Layout
 
@@ -81,15 +159,12 @@ web/                 templates and static assets (embedded into the binary)
 
 ## Security notes
 
-- Every route except `/login` and `/static/*` requires a session; photos will be served through guarded routes only.
+- Every route except `/login`, `/static/*` and `/sw.js` requires a session; photos are served through guarded routes only.
 - The session cookie is HttpOnly, SameSite=Lax and HMAC-signed. Set `COOKIE_SECURE=true` behind HTTPS.
 - Cross-site POSTs are rejected (Go's `http.CrossOriginProtection`), and a strict CSP is sent (no inline script or style).
 
-## Roadmap
+## Limits
 
-1. Skeleton and auth (done)
-2. Posts without photos (done)
-3. Photos: upload, thumbnails, EXIF, lightbox (done)
-4. Search and tag filters (done)
-5. Import tool (done)
-6. PWA and polish
+- One user, set in the environment. There is no sharing and no sign-up.
+- Photos have no alt text, and posts can't be reordered or have photos reordered after upload.
+- Offline use is limited to the app shell and photos you've already opened.

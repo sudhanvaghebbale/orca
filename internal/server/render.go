@@ -12,15 +12,16 @@ import (
 // renderer parses templates/layout.html together with one page file. In dev mode it re-parses on
 // every request so template edits show up on refresh; otherwise each page is parsed once.
 type renderer struct {
-	fsys fs.FS
-	dev  bool
+	fsys    fs.FS
+	dev     bool
+	version string // content hash of web/static, appended to asset URLs so they can be cached forever
 
 	mu    sync.Mutex
 	cache map[string]*template.Template
 }
 
-func newRenderer(fsys fs.FS, dev bool, pages ...string) (*renderer, error) {
-	r := &renderer{fsys: fsys, dev: dev, cache: map[string]*template.Template{}}
+func newRenderer(fsys fs.FS, dev bool, version string, pages ...string) (*renderer, error) {
+	r := &renderer{fsys: fsys, dev: dev, version: version, cache: map[string]*template.Template{}}
 	// Parse everything up front so a broken template fails at startup, not on first request.
 	for _, p := range pages {
 		if _, err := r.parse(p); err != nil {
@@ -31,7 +32,11 @@ func newRenderer(fsys fs.FS, dev bool, pages ...string) (*renderer, error) {
 }
 
 func (r *renderer) parse(page string) (*template.Template, error) {
-	t, err := template.New(page).ParseFS(r.fsys, "templates/layout.html", "templates/"+page+".html")
+	funcs := template.FuncMap{
+		// asset("/static/app.js") -> "/static/app.js?v=<hash>": the URL changes whenever the file does.
+		"asset": func(path string) string { return path + "?v=" + r.version },
+	}
+	t, err := template.New(page).Funcs(funcs).ParseFS(r.fsys, "templates/layout.html", "templates/"+page+".html")
 	if err != nil {
 		return nil, fmt.Errorf("parse template %q: %w", page, err)
 	}

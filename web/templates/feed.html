@@ -30,7 +30,7 @@
     </a>
     {{if .Thumbs}}
       <a class="grid n{{len .Thumbs}}" href="/p/{{.ID}}">
-        {{range .Thumbs}}<img src="/photos/{{.ID}}/thumb" alt="" loading="lazy">{{end}}
+        {{range .Thumbs}}<img src="/photos/{{.ID}}/thumb?v={{.File}}" alt="" loading="lazy">{{end}}
         {{if .More}}<span class="more-count">+{{.More}}</span>{{end}}
       </a>
     {{end}}

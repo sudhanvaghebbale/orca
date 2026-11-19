@@ -52,8 +52,9 @@ type feedData struct {
 }
 
 type originalLink struct {
-	Num int
-	ID  int64
+	Num  int
+	ID   int64
+	File string
 }
 
 type postView struct {
@@ -134,7 +135,7 @@ func (s *Server) renderFeed(w http.ResponseWriter, r *http.Request, tag string) 
 
 	list, next, err := posts.List(r.Context(), s.db, f, after, feedPageSize)
 	if err != nil {
-		serverError(w, err)
+		s.internalError(w, r, err)
 		return
 	}
 	path := "/"
@@ -156,7 +157,7 @@ func (s *Server) renderFeed(w http.ResponseWriter, r *http.Request, tag string) 
 
 	months, err := posts.Months(r.Context(), s.db, f)
 	if err != nil {
-		serverError(w, err)
+		s.internalError(w, r, err)
 		return
 	}
 	for _, m := range months {
@@ -196,7 +197,7 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 	view := postView{Post: p, DateLong: parseDate(p.Date).Format("Monday, 2 January 2006 · 15:04")}
 	for i, ph := range p.Photos {
 		if ph.HasOriginal {
-			view.Originals = append(view.Originals, originalLink{Num: i + 1, ID: ph.ID})
+			view.Originals = append(view.Originals, originalLink{Num: i + 1, ID: ph.ID, File: ph.File})
 		}
 	}
 	s.r.page(w, http.StatusOK, "post", postData{base: base{"Memory"}, Post: view})
@@ -359,7 +360,7 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 			fail(err.Error())
 			return
 		}
-		serverError(w, err)
+		s.internalError(w, r, err)
 		return
 	}
 	done(w, r, "/p/"+strconv.FormatInt(id, 10))
@@ -393,7 +394,7 @@ func (s *Server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, posts.ErrEmptyPost):
 			fail(err.Error())
 		default:
-			s.postError(w, err)
+			s.postError(w, r, err)
 		}
 		return
 	}
@@ -402,13 +403,13 @@ func (s *Server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
-	id, ok := postID(w, r)
+	id, ok := s.postID(w, r)
 	if !ok {
 		return
 	}
 	files, err := posts.Delete(r.Context(), s.db, id)
 	if err != nil {
-		s.postError(w, err)
+		s.postError(w, r, err)
 		return
 	}
 	s.store.Remove(files...)
@@ -453,32 +454,32 @@ func done(w http.ResponseWriter, r *http.Request, url string) {
 	http.Redirect(w, r, url, http.StatusSeeOther)
 }
 
-func postID(w http.ResponseWriter, r *http.Request) (int64, bool) {
+func (s *Server) postID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
-		http.NotFound(w, r)
+		s.notFound(w, r)
 		return 0, false
 	}
 	return id, true
 }
 
 func (s *Server) loadPost(w http.ResponseWriter, r *http.Request) (posts.Post, bool) {
-	id, ok := postID(w, r)
+	id, ok := s.postID(w, r)
 	if !ok {
 		return posts.Post{}, false
 	}
 	p, err := posts.Get(r.Context(), s.db, id)
 	if err != nil {
-		s.postError(w, err)
+		s.postError(w, r, err)
 		return p, false
 	}
 	return p, true
 }
 
-func (s *Server) postError(w http.ResponseWriter, err error) {
+func (s *Server) postError(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, posts.ErrNotFound) {
-		http.Error(w, "Not found", http.StatusNotFound)
+		s.notFound(w, r)
 		return
 	}
-	serverError(w, err)
+	s.internalError(w, r, err)
 }

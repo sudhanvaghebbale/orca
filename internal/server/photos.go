@@ -22,7 +22,7 @@ func (s *Server) handlePhoto(w http.ResponseWriter, r *http.Request) {
 	}
 	ph, err := posts.GetPhoto(r.Context(), s.db, id)
 	if err != nil {
-		s.postError(w, err)
+		s.postError(w, r, err)
 		return
 	}
 

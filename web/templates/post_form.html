@@ -8,7 +8,7 @@
         <legend>Photos</legend>
         {{range .Photos}}
           <label class="thumb-edit">
-            <img src="/photos/{{.ID}}/thumb" alt="">
+            <img src="/photos/{{.ID}}/thumb?v={{.File}}" alt="">
             <span><input type="checkbox" name="remove" value="{{.ID}}"> Remove</span>
           </label>
         {{end}}

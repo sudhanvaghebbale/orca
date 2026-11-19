@@ -1,6 +1,7 @@
-// Two small enhancements; every page still works without this script.
+// Small enhancements; every page still works without this script.
 //  1. Photo uploads: shrink photos in the browser, keep their EXIF, show progress.
 //  2. A lightbox for photos on the post page.
+//  3. The service worker (installable app, faster loads) and its logout housekeeping.
 (() => {
   'use strict';
 
@@ -148,4 +149,17 @@
       if (Math.abs(dx) > 50) show(index + (dx < 0 ? 1 : -1));
     });
   }
+
+  // --- Service worker ---
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+  }
+
+  // Leave nothing viewable behind on a shared device: forget the cached photos when logging out.
+  document.addEventListener('submit', (event) => {
+    const form = event.target;
+    if (!(form instanceof HTMLFormElement) || form.getAttribute('action') !== '/logout' || !('caches' in window)) return;
+    event.preventDefault();
+    caches.delete('orca-photos').catch(() => {}).finally(() => form.submit());
+  });
 })();

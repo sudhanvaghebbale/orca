@@ -14,9 +14,12 @@
   <meta name="robots" content="noindex, nofollow">
   <!-- htmx would otherwise inject an inline <style>, which our CSP forbids. -->
   <meta name="htmx-config" content='{"includeIndicatorStyles":false}'>
-  <link rel="stylesheet" href="/static/styles.css">
-  <script src="/static/htmx.min.js" defer></script>
-  <script src="/static/app.js" defer></script>
+  <link rel="icon" href="/static/icons/icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
+  <link rel="manifest" href="/static/manifest.webmanifest">
+  <link rel="stylesheet" href="{{asset "/static/styles.css"}}">
+  <script src="{{asset "/static/htmx.min.js"}}" defer></script>
+  <script src="{{asset "/static/app.js"}}" defer></script>
 </head>
 <body>
 {{template "content" .}}
