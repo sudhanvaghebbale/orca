@@ -64,7 +64,7 @@ func LoadDotEnv(path string) error {
 	return sc.Err()
 }
 
-// Load builds a Config from the environment and validates it.
+// Load builds a Config for the server from the environment and validates it.
 func Load() (*Config, error) {
 	var problems []string
 	required := func(name string) string {
@@ -88,18 +88,35 @@ func Load() (*Config, error) {
 	days := intEnv("SESSION_DAYS", 90, &problems)
 	c.SessionTTL = time.Duration(days) * 24 * time.Hour
 	c.CookieSecure = boolEnv("COOKIE_SECURE", false)
+	c.MaxUploadMB = intEnv("MAX_UPLOAD_MB", 300, &problems)
+	c.Port = strEnv("PORT", "3000")
+	c.loadStorage(&problems)
+
+	return c, problemsErr(problems)
+}
+
+// LoadStorage reads only the photo and storage settings, for command-line tools that open the
+// database and uploads directory but have no use for login credentials.
+func LoadStorage() (*Config, error) {
+	var problems []string
+	c := &Config{}
+	c.loadStorage(&problems)
+	return c, problemsErr(problems)
+}
+
+func (c *Config) loadStorage(problems *[]string) {
 	c.KeepOriginals = boolEnv("KEEP_ORIGINALS", false)
 	c.StoreGPSDefault = boolEnv("STORE_GPS_DEFAULT", false)
-	c.ThumbSize = intEnv("THUMB_SIZE", 800, &problems)
-	c.MaxUploadMB = intEnv("MAX_UPLOAD_MB", 300, &problems)
+	c.ThumbSize = intEnv("THUMB_SIZE", 800, problems)
 	c.DBPath = strEnv("DB_PATH", "./data/photos.db")
 	c.UploadsDir = strEnv("UPLOADS_DIR", "./data/uploads")
-	c.Port = strEnv("PORT", "3000")
+}
 
-	if len(problems) > 0 {
-		return nil, fmt.Errorf("invalid configuration: %s (copy .env.example to .env and fill it in)", strings.Join(problems, "; "))
+func problemsErr(problems []string) error {
+	if len(problems) == 0 {
+		return nil
 	}
-	return c, nil
+	return fmt.Errorf("invalid configuration: %s (copy .env.example to .env and fill it in)", strings.Join(problems, "; "))
 }
 
 func strEnv(name, def string) string {

@@ -4,7 +4,7 @@ A private, self-hosted, single-user photo journal: a feed of posts, each with ph
 location, a date and tags. Written in Go as one static binary, with server-rendered pages and
 [htmx](https://htmx.org). No Node, no npm.
 
-> Work in progress. So far: login, posts with photos, a feed, tags and search. See the roadmap below.
+> Work in progress. So far: login, posts with photos, a feed, tags, search and a bulk importer. See the roadmap below.
 
 ## Run it
 
@@ -14,10 +14,10 @@ cp .env.example .env
 make dev          # http://localhost:3000, reloads templates/CSS on refresh
 ```
 
-Build a single binary (templates and assets are embedded, so it runs from anywhere with just a `.env`):
+Build static binaries (templates and assets are embedded, so `orca` runs from anywhere with just a `.env`):
 
 ```sh
-make build        # CGO_ENABLED=0 go build -o bin/orca ./cmd/orca
+make build        # bin/orca (the server) and bin/orca-import
 ./bin/orca
 ```
 
@@ -27,11 +27,13 @@ Other commands: `make test`, `make vet`. Flags: `-dev` (read `./web` from disk),
 
 ```
 cmd/orca/            server entrypoint
+cmd/orca-import/     bulk import of a folder of photos
 internal/config/     .env loader + validation
 internal/db/         SQLite (pure Go, WAL) + embedded migrations
 internal/auth/       signed session cookie, login guard
 internal/posts/      posts, photos and tags: queries, validation, keyset pagination
 internal/photos/     image processing, EXIF, file storage
+internal/importer/   folder import: grouping, dates, de-duplication
 internal/server/     routes, middleware, template rendering
 web/                 templates and static assets (embedded into the binary)
 ```
@@ -49,6 +51,23 @@ web/                 templates and static assets (embedded into the binary)
 - Supported formats: JPEG, PNG, GIF, WebP. HEIC isn't decoded by Go; iPhones convert it to JPEG
   when choosing photos in Safari, and browsers that can decode it resize it to JPEG first.
 - Images over 64 megapixels are refused.
+
+## Importing a folder of photos
+
+```sh
+./bin/orca-import -dry-run ~/Pictures/2019     # see what would happen
+./bin/orca-import -tags "trip, 2019" ~/Pictures/2019
+```
+
+- Walks the folder recursively (skipping hidden files and folders) for JPEG, PNG, GIF and WebP.
+- Makes one post per calendar day, dated from the photos' EXIF capture time, or the file's
+  modification time when there is none. Posts have no caption; add one later by editing.
+- Skips files it has imported before (matched by content, not name), and identical copies within the
+  folder, so it is safe to run again after adding more photos. Run it while the server is up or down.
+- Uses the same settings as the server: `KEEP_ORIGINALS`, `THUMB_SIZE`, `DB_PATH`, `UPLOADS_DIR`.
+  GPS follows `STORE_GPS_DEFAULT`; pass `-gps` or `-gps=false` to override it.
+- Exits non-zero if any file couldn't be imported (for example a corrupt image). The rest are still
+  imported, and the message says which were skipped.
 
 ## Search and filters
 
@@ -72,5 +91,5 @@ web/                 templates and static assets (embedded into the binary)
 2. Posts without photos (done)
 3. Photos: upload, thumbnails, EXIF, lightbox (done)
 4. Search and tag filters (done)
-5. Import tool
+5. Import tool (done)
 6. PWA and polish

@@ -4,9 +4,9 @@
 dev:
 	go run ./cmd/orca -dev
 
-# One static binary; templates and assets are embedded.
+# Static binaries; templates and assets are embedded in bin/orca.
 build:
-	CGO_ENABLED=0 go build -o bin/orca ./cmd/orca
+	CGO_ENABLED=0 go build -o bin/ ./cmd/orca ./cmd/orca-import
 
 run: build
 	./bin/orca

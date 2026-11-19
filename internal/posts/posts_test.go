@@ -456,3 +456,34 @@ func TestValidMonth(t *testing.T) {
 		}
 	}
 }
+
+func TestSourceHashMarksImportedPhotos(t *testing.T) {
+	ctx, d := context.Background(), testDB(t)
+	if ok, err := PhotoImported(ctx, d, "abc"); err != nil || ok {
+		t.Fatalf("before: %v, %v", ok, err)
+	}
+	// Uploads have no hash; several of them must not collide on the UNIQUE column.
+	for i := 0; i < 2; i++ {
+		if _, err := Create(ctx, d, Input{Caption: "u", Date: "2026-01-01T00:00"}, []NewPhoto{photo(fmt.Sprintf("u%d", i), "")}); err != nil {
+			t.Fatalf("upload without hash: %v", err)
+		}
+	}
+	np := photo("h", "")
+	np.SourceHash = "abc"
+	if _, err := Create(ctx, d, Input{Date: "2026-01-01T00:00"}, []NewPhoto{np}); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := PhotoImported(ctx, d, "abc"); err != nil || !ok {
+		t.Errorf("after: %v, %v", ok, err)
+	}
+	// The same hash twice is rejected by the database, and the failed post leaves nothing behind.
+	np.File = "h2"
+	if _, err := Create(ctx, d, Input{Date: "2026-01-02T00:00"}, []NewPhoto{np}); err == nil {
+		t.Error("duplicate source hash accepted")
+	}
+	var n int
+	d.QueryRow(`SELECT COUNT(*) FROM posts`).Scan(&n)
+	if n != 3 {
+		t.Errorf("%d posts, want 3 (failed create must roll back)", n)
+	}
+}

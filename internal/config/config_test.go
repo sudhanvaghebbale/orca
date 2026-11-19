@@ -75,3 +75,20 @@ func TestLoadDotEnvDoesNotOverride(t *testing.T) {
 		t.Errorf("missing file should be fine: %v", err)
 	}
 }
+
+func TestLoadStorageNeedsNoCredentials(t *testing.T) {
+	setEnv(t, nil) // no login settings at all
+	t.Setenv("UPLOADS_DIR", "/tmp/somewhere")
+	c, err := LoadStorage()
+	if err != nil {
+		t.Fatalf("LoadStorage: %v", err)
+	}
+	if c.UploadsDir != "/tmp/somewhere" || c.ThumbSize != 800 || c.DBPath != "./data/photos.db" {
+		t.Errorf("unexpected: %+v", c)
+	}
+
+	t.Setenv("THUMB_SIZE", "huge")
+	if _, err := LoadStorage(); err == nil || !strings.Contains(err.Error(), "THUMB_SIZE") {
+		t.Errorf("bad value accepted: %v", err)
+	}
+}

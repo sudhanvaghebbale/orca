@@ -55,6 +55,7 @@ type NewPhoto struct {
 	TakenAt     string
 	Lat, Lon    *float64
 	HasOriginal bool
+	SourceHash  string // content hash of an imported file, so a re-import skips it; empty for uploads
 }
 
 type Input struct {
@@ -266,13 +267,17 @@ func insertPhotos(ctx context.Context, tx *sql.Tx, postID int64, add []NewPhoto)
 		return err
 	}
 	for i, ph := range add {
-		var takenAt any
+		// Unknown values are NULL, not empty strings (source_hash is UNIQUE, and NULLs never collide).
+		var takenAt, hash any
 		if ph.TakenAt != "" {
 			takenAt = ph.TakenAt
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO photos (post_id, position, file, width, height, taken_at, lat, lon, has_original)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			postID, pos+i, ph.File, ph.Width, ph.Height, takenAt, ph.Lat, ph.Lon, ph.HasOriginal); err != nil {
+		if ph.SourceHash != "" {
+			hash = ph.SourceHash
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO photos (post_id, position, file, width, height, taken_at, lat, lon, has_original, source_hash)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			postID, pos+i, ph.File, ph.Width, ph.Height, takenAt, ph.Lat, ph.Lon, ph.HasOriginal, hash); err != nil {
 			return err
 		}
 	}
@@ -336,6 +341,13 @@ func Get(ctx context.Context, db *sql.DB, id int64) (Post, error) {
 		return p, err
 	}
 	return one[0], nil
+}
+
+// PhotoImported reports whether a file with this content hash was already imported.
+func PhotoImported(ctx context.Context, db *sql.DB, hash string) (bool, error) {
+	var n int
+	err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM photos WHERE source_hash = ?`, hash).Scan(&n)
+	return n > 0, err
 }
 
 const photoCols = `id, file, width, height, taken_at, lat, lon, has_original`
