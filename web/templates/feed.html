@@ -16,8 +16,16 @@
   <article class="card">
     <a class="card-link" href="/p/{{.ID}}">
       <p class="meta">{{.DateLabel}}{{if .Location}} · {{.Location}}{{end}}</p>
-      <p class="caption">{{.Caption}}</p>
     </a>
+    {{if .Thumbs}}
+      <a class="grid n{{len .Thumbs}}" href="/p/{{.ID}}">
+        {{range .Thumbs}}<img src="/photos/{{.ID}}/thumb" alt="" loading="lazy">{{end}}
+        {{if .More}}<span class="more-count">+{{.More}}</span>{{end}}
+      </a>
+    {{end}}
+    {{if .Caption}}
+      <a class="card-link" href="/p/{{.ID}}"><p class="caption">{{.Caption}}</p></a>
+    {{end}}
     {{template "tags" .Tags}}
   </article>
 {{end}}

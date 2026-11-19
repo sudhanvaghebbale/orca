@@ -4,7 +4,7 @@ A private, self-hosted, single-user photo journal: a feed of posts, each with ph
 location, a date and tags. Written in Go as one static binary, with server-rendered pages and
 [htmx](https://htmx.org). No Node, no npm.
 
-> Work in progress. So far: login, and text posts with a feed and tags. See the milestones below.
+> Work in progress. So far: login, posts with photos, a feed and tags. See the roadmap below.
 
 ## Run it
 
@@ -30,10 +30,25 @@ cmd/orca/            server entrypoint
 internal/config/     .env loader + validation
 internal/db/         SQLite (pure Go, WAL) + embedded migrations
 internal/auth/       signed session cookie, login guard
-internal/posts/      posts and tags: queries, validation, keyset pagination
+internal/posts/      posts, photos and tags: queries, validation, keyset pagination
+internal/photos/     image processing, EXIF, file storage
 internal/server/     routes, middleware, template rendering
 web/                 templates and static assets (embedded into the binary)
 ```
+
+## Photos
+
+- Pick photos on the new-post page. The browser shrinks them to 2000 px / JPEG 80% before uploading
+  (unless `KEEP_ORIGINALS=true`, which uploads and keeps the untouched original too) and shows
+  upload progress. Without JavaScript the form still works; the server does the resizing.
+- The server re-encodes every photo (upright, EXIF stripped) into a display size and a thumbnail
+  under `UPLOADS_DIR`, and reads the capture time and GPS from EXIF first.
+- A post with no date entered takes its date from its first photo's capture time, otherwise now.
+- GPS is stored only when "Keep the photos' GPS location" is ticked (default from
+  `STORE_GPS_DEFAULT`); the served files never contain EXIF either way.
+- Supported formats: JPEG, PNG, GIF, WebP. HEIC isn't decoded by Go; iPhones convert it to JPEG
+  when choosing photos in Safari, and browsers that can decode it resize it to JPEG first.
+- Images over 64 megapixels are refused.
 
 ## Security notes
 
@@ -41,11 +56,11 @@ web/                 templates and static assets (embedded into the binary)
 - The session cookie is HttpOnly, SameSite=Lax and HMAC-signed. Set `COOKIE_SECURE=true` behind HTTPS.
 - Cross-site POSTs are rejected (Go's `http.CrossOriginProtection`), and a strict CSP is sent (no inline script or style).
 
-## Milestones
+## Roadmap
 
 1. Skeleton and auth (done)
 2. Posts without photos (done)
-3. Photos: upload, thumbnails, EXIF, lightbox
+3. Photos: upload, thumbnails, EXIF, lightbox (done)
 4. Search and tag filters
 5. Import tool
 6. PWA and polish

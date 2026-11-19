@@ -84,7 +84,7 @@ func TestPostValidationAndNotFound(t *testing.T) {
 	c := loginCookie(t, h)
 
 	rec := do(h, "POST", "/new", postForm("   ", "2026-11-17T18:30", "x"), withCookie(c))
-	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "Write something") || !strings.Contains(rec.Body.String(), `value="Lisbon"`) {
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "caption or at least one photo") || !strings.Contains(rec.Body.String(), `value="Lisbon"`) {
 		t.Errorf("blank caption: code=%d", rec.Code)
 	}
 	rec = do(h, "POST", "/new", postForm("hi", "not-a-date", ""), withCookie(c))

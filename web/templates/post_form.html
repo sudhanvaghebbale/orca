@@ -2,24 +2,44 @@
 {{template "topbar" .}}
 <main class="editor">
   <h1>{{.Heading}}</h1>
-  <form method="post" action="{{.Action}}">
+  <form method="post" action="{{.Action}}" enctype="multipart/form-data" data-upload{{if .KeepOriginals}} data-keep-originals{{end}}>
+    {{if .Photos}}
+      <fieldset class="current-photos">
+        <legend>Photos</legend>
+        {{range .Photos}}
+          <label class="thumb-edit">
+            <img src="/photos/{{.ID}}/thumb" alt="">
+            <span><input type="checkbox" name="remove" value="{{.ID}}"> Remove</span>
+          </label>
+        {{end}}
+      </fieldset>
+    {{end}}
+    <label>
+      <span>{{if .Photos}}Add photos{{else}}Photos{{end}}</span>
+      <input type="file" name="photo" accept="image/*" multiple>
+    </label>
+    <label class="check">
+      <input type="checkbox" name="store_gps"{{if .StoreGPS}} checked{{end}}>
+      <span>Keep the photos' GPS location</span>
+    </label>
     <label>
       <span>Caption</span>
-      <textarea name="caption" rows="6" maxlength="5000" required autofocus>{{.Form.Caption}}</textarea>
+      <textarea name="caption" rows="6" maxlength="5000">{{.Form.Caption}}</textarea>
     </label>
     <label>
       <span>Where</span>
       <input name="location" value="{{.Form.Location}}" maxlength="200" autocomplete="off">
     </label>
     <label>
-      <span>When</span>
-      <input name="date" type="datetime-local" value="{{.Form.Date}}" required>
+      <span>When{{if .DateOptional}} (blank = the photo's date, or now){{end}}</span>
+      <input name="date" type="datetime-local" value="{{.Form.Date}}" {{if not .DateOptional}}required{{end}}>
     </label>
     <label>
       <span>Tags</span>
       <input name="tags" value="{{.Form.Tags}}" placeholder="beach, road-trip" autocapitalize="none" autocomplete="off">
     </label>
-    {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+    <p class="error" role="alert" data-error{{if not .Error}} hidden{{end}}>{{.Error}}</p>
+    <progress max="100" hidden></progress>
     <div class="actions">
       <button class="btn" type="submit">{{.Submit}}</button>
       <a class="btn btn-quiet" href="{{.Cancel}}">Cancel</a>

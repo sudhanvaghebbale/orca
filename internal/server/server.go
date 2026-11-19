@@ -10,13 +10,15 @@ import (
 
 	"github.com/sudhanva/orca/internal/auth"
 	"github.com/sudhanva/orca/internal/config"
+	"github.com/sudhanva/orca/internal/photos"
 )
 
 type Server struct {
-	cfg  *config.Config
-	db   *sql.DB
-	auth *auth.Manager
-	r    *renderer
+	cfg   *config.Config
+	db    *sql.DB
+	store *photos.Store
+	auth  *auth.Manager
+	r     *renderer
 	// assets must contain templates/ and static/ (the embedded web.FS, or os.DirFS("web") in dev).
 	assets fs.FS
 	dev    bool
@@ -33,12 +35,12 @@ type loginData struct {
 	Username string
 }
 
-func New(cfg *config.Config, db *sql.DB, am *auth.Manager, assets fs.FS, dev bool) (*Server, error) {
+func New(cfg *config.Config, db *sql.DB, store *photos.Store, am *auth.Manager, assets fs.FS, dev bool) (*Server, error) {
 	r, err := newRenderer(assets, dev, "login", "feed", "post", "post_form")
 	if err != nil {
 		return nil, err
 	}
-	return &Server{cfg: cfg, db: db, auth: am, r: r, assets: assets, dev: dev, loginFailDelay: 500 * time.Millisecond}, nil
+	return &Server{cfg: cfg, db: db, store: store, auth: am, r: r, assets: assets, dev: dev, loginFailDelay: 500 * time.Millisecond}, nil
 }
 
 // Handler returns the full middleware stack and routes.
@@ -59,6 +61,7 @@ func (s *Server) Handler() (http.Handler, error) {
 	protected.HandleFunc("GET /p/{id}/edit", s.handleEditForm)
 	protected.HandleFunc("POST /p/{id}", s.handleUpdate)
 	protected.HandleFunc("POST /p/{id}/delete", s.handleDelete)
+	protected.HandleFunc("GET /photos/{id}/{kind}", s.handlePhoto)
 	protected.HandleFunc("POST /logout", s.handleLogout)
 	protected.HandleFunc("/", s.handleNotFound)
 

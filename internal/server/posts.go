@@ -1,25 +1,36 @@
 package server
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"mime/multipart"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/sudhanva/orca/internal/auth"
+	"github.com/sudhanva/orca/internal/photos"
 	"github.com/sudhanva/orca/internal/posts"
 )
 
-const feedPageSize = 20
-
-// maxFormBytes bounds text-only post forms; photo uploads get their own limit later.
-const maxFormBytes = 64 << 10
+const (
+	feedPageSize = 20
+	// maxThumbs is how many photos a feed card previews; the rest show as "+N".
+	maxThumbs = 4
+	// formMemory is how much of a multipart body stays in RAM; the rest spills to temp files.
+	formMemory = 8 << 20
+)
 
 type feedItem struct {
 	posts.Post
 	Heading   string // month heading, set only on the first post of each month
 	DateLabel string
+	Thumbs    []posts.Photo
+	More      int
 }
 
 type feedData struct {
@@ -28,9 +39,15 @@ type feedData struct {
 	Next  string // cursor for the next page, empty on the last page
 }
 
+type originalLink struct {
+	Num int
+	ID  int64
+}
+
 type postView struct {
 	posts.Post
-	DateLong string
+	DateLong  string
+	Originals []originalLink
 }
 
 type postData struct {
@@ -44,6 +61,10 @@ type formData struct {
 	base
 	Heading, Action, Submit, Cancel, Error string
 	Form                                   formValues
+	Photos                                 []posts.Photo // existing photos (edit only)
+	DateOptional                           bool
+	KeepOriginals                          bool
+	StoreGPS                               bool
 }
 
 func parseDate(date string) time.Time {
@@ -56,7 +77,10 @@ func parseDate(date string) time.Time {
 func buildItems(list []posts.Post, prevMonth string) []feedItem {
 	items := make([]feedItem, 0, len(list))
 	for _, p := range list {
-		item := feedItem{Post: p, DateLabel: parseDate(p.Date).Format("2 Jan 2006")}
+		item := feedItem{Post: p, DateLabel: parseDate(p.Date).Format("2 Jan 2006"), Thumbs: p.Photos}
+		if len(p.Photos) > maxThumbs {
+			item.Thumbs, item.More = p.Photos[:maxThumbs], len(p.Photos)-maxThumbs
+		}
 		if month := p.Date[:7]; month != prevMonth {
 			item.Heading = parseDate(p.Date).Format("January 2006")
 			prevMonth = month
@@ -95,43 +119,39 @@ func (s *Server) handleFeed(w http.ResponseWriter, r *http.Request) {
 	s.r.page(w, http.StatusOK, "feed", data)
 }
 
-func (s *Server) handleNewForm(w http.ResponseWriter, r *http.Request) {
-	s.r.page(w, http.StatusOK, "post_form", formData{
-		base: base{"New memory"}, Heading: "New memory", Action: "/new", Submit: "Save", Cancel: "/",
-		Form: formValues{Date: time.Now().Format(posts.DateLayout)},
-	})
-}
-
-func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
-	form, ok := readForm(w, r)
-	if !ok {
-		return
-	}
-	in, err := posts.Clean(form.Caption, form.Location, form.Date, form.Tags)
-	if err != nil {
-		s.r.page(w, http.StatusUnprocessableEntity, "post_form", formData{
-			base: base{"New memory"}, Heading: "New memory", Action: "/new", Submit: "Save", Cancel: "/",
-			Error: err.Error(), Form: form,
-		})
-		return
-	}
-	id, err := posts.Create(r.Context(), s.db, in)
-	if err != nil {
-		serverError(w, err)
-		return
-	}
-	http.Redirect(w, r, "/p/"+strconv.FormatInt(id, 10), http.StatusSeeOther)
-}
-
 func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 	p, ok := s.loadPost(w, r)
 	if !ok {
 		return
 	}
-	s.r.page(w, http.StatusOK, "post", postData{
-		base: base{"Memory"},
-		Post: postView{Post: p, DateLong: parseDate(p.Date).Format("Monday, 2 January 2006 · 15:04")},
-	})
+	view := postView{Post: p, DateLong: parseDate(p.Date).Format("Monday, 2 January 2006 · 15:04")}
+	for i, ph := range p.Photos {
+		if ph.HasOriginal {
+			view.Originals = append(view.Originals, originalLink{Num: i + 1, ID: ph.ID})
+		}
+	}
+	s.r.page(w, http.StatusOK, "post", postData{base: base{"Memory"}, Post: view})
+}
+
+// --- forms ---
+
+func (s *Server) newForm(v formValues, storeGPS bool, errMsg string) formData {
+	return formData{
+		base: base{"New memory"}, Heading: "New memory", Action: "/new", Submit: "Save", Cancel: "/",
+		Error: errMsg, Form: v, DateOptional: true, KeepOriginals: s.cfg.KeepOriginals, StoreGPS: storeGPS,
+	}
+}
+
+func (s *Server) editForm(p posts.Post, v formValues, storeGPS bool, errMsg string) formData {
+	url := "/p/" + strconv.FormatInt(p.ID, 10)
+	return formData{
+		base: base{"Edit memory"}, Heading: "Edit memory", Action: url, Submit: "Save", Cancel: url,
+		Error: errMsg, Form: v, Photos: p.Photos, KeepOriginals: s.cfg.KeepOriginals, StoreGPS: storeGPS,
+	}
+}
+
+func (s *Server) handleNewForm(w http.ResponseWriter, r *http.Request) {
+	s.r.page(w, http.StatusOK, "post_form", s.newForm(formValues{}, s.cfg.StoreGPSDefault, ""))
 }
 
 func (s *Server) handleEditForm(w http.ResponseWriter, r *http.Request) {
@@ -139,30 +159,177 @@ func (s *Server) handleEditForm(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s.r.page(w, http.StatusOK, "post_form", editForm(p, formValues{
+	s.r.page(w, http.StatusOK, "post_form", s.editForm(p, formValues{
 		Caption: p.Caption, Location: p.Location, Date: p.Date, Tags: strings.Join(p.Tags, ", "),
-	}, ""))
+	}, s.cfg.StoreGPSDefault, ""))
+}
+
+// submission is a parsed create/edit form: the text fields, the GPS switch and the ids of
+// existing photos to remove. Uploaded files stay in r.MultipartForm until ingestUploads.
+type submission struct {
+	formValues
+	storeGPS bool
+	remove   []int64
+}
+
+func (s *Server) readSubmission(w http.ResponseWriter, r *http.Request) (submission, bool) {
+	r.Body = http.MaxBytesReader(w, r.Body, int64(s.cfg.MaxUploadMB)<<20)
+	// Plain urlencoded forms are fine too; net/http removes multipart temp files after the handler.
+	if err := r.ParseMultipartForm(formMemory); err != nil && !errors.Is(err, http.ErrNotMultipart) {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			httpError(w, r, http.StatusRequestEntityTooLarge, fmt.Sprintf("That is more than the %d MB upload limit.", s.cfg.MaxUploadMB))
+		} else {
+			httpError(w, r, http.StatusBadRequest, "Couldn't read the form.")
+		}
+		return submission{}, false
+	}
+	sub := submission{
+		formValues: formValues{
+			Caption:  r.PostFormValue("caption"),
+			Location: r.PostFormValue("location"),
+			Date:     r.PostFormValue("date"),
+			Tags:     r.PostFormValue("tags"),
+		},
+		storeGPS: r.PostFormValue("store_gps") == "on",
+	}
+	for _, v := range r.PostForm["remove"] {
+		if id, err := strconv.ParseInt(v, 10, 64); err == nil {
+			sub.remove = append(sub.remove, id)
+		}
+	}
+	return sub, true
+}
+
+// ingestUploads processes every non-empty "photo" part. The browser sends a matching "exif" part
+// for each photo (the EXIF it read from the original before shrinking it); both lists are in the
+// same order. GPS is dropped here unless the post's switch is on. If any photo fails, the ones
+// already written are removed.
+func (s *Server) ingestUploads(r *http.Request, storeGPS bool) ([]posts.NewPhoto, error) {
+	if r.MultipartForm == nil {
+		return nil, nil
+	}
+	uploads, exifs := r.MultipartForm.File["photo"], r.MultipartForm.File["exif"]
+	var added []posts.NewPhoto
+	for i, fh := range uploads {
+		if fh.Size == 0 { // an untouched file input still submits one empty part
+			continue
+		}
+		data, err := readPart(fh)
+		var exifData []byte
+		if i < len(exifs) && exifs[i].Size > 0 {
+			exifData, _ = readPart(exifs[i])
+		}
+		var saved photos.Saved
+		if err == nil {
+			saved, err = s.store.Ingest(data, exifData, s.cfg.KeepOriginals, s.cfg.ThumbSize)
+		}
+		if err != nil {
+			s.discard(added)
+			return nil, fmt.Errorf("Couldn't use %q: %w", shortName(fh.Filename), err)
+		}
+		np := posts.NewPhoto{
+			File: saved.File, Width: saved.Width, Height: saved.Height,
+			TakenAt: saved.Meta.TakenAt, HasOriginal: saved.HasOriginal,
+		}
+		if storeGPS {
+			np.Lat, np.Lon = saved.Meta.Lat, saved.Meta.Lon
+		}
+		added = append(added, np)
+	}
+	return added, nil
+}
+
+func readPart(fh *multipart.FileHeader) ([]byte, error) {
+	f, err := fh.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(f)
+}
+
+func shortName(name string) string {
+	name = filepath.Base(name)
+	if len(name) > 60 {
+		name = name[:60] + "…"
+	}
+	return name
+}
+
+// discard removes the files of photos that never made it into the database.
+func (s *Server) discard(added []posts.NewPhoto) {
+	bases := make([]string, len(added))
+	for i, a := range added {
+		bases[i] = a.File
+	}
+	s.store.Remove(bases...)
+}
+
+func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
+	sub, ok := s.readSubmission(w, r)
+	if !ok {
+		return
+	}
+	fail := func(msg string) { s.failForm(w, r, s.newForm(sub.formValues, sub.storeGPS, msg)) }
+
+	in, err := posts.Clean(sub.Caption, sub.Location, sub.Date, sub.Tags, true)
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	added, err := s.ingestUploads(r, sub.storeGPS)
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	id, err := posts.Create(r.Context(), s.db, in, added)
+	if err != nil {
+		s.discard(added)
+		if errors.Is(err, posts.ErrEmptyPost) {
+			fail(err.Error())
+			return
+		}
+		serverError(w, err)
+		return
+	}
+	done(w, r, "/p/"+strconv.FormatInt(id, 10))
 }
 
 func (s *Server) handleUpdate(w http.ResponseWriter, r *http.Request) {
-	id, ok := postID(w, r)
+	p, ok := s.loadPost(w, r)
 	if !ok {
 		return
 	}
-	form, ok := readForm(w, r)
+	sub, ok := s.readSubmission(w, r)
 	if !ok {
 		return
 	}
-	in, err := posts.Clean(form.Caption, form.Location, form.Date, form.Tags)
+	fail := func(msg string) { s.failForm(w, r, s.editForm(p, sub.formValues, sub.storeGPS, msg)) }
+
+	in, err := posts.Clean(sub.Caption, sub.Location, sub.Date, sub.Tags, false)
 	if err != nil {
-		s.r.page(w, http.StatusUnprocessableEntity, "post_form", editForm(posts.Post{ID: id}, form, err.Error()))
+		fail(err.Error())
 		return
 	}
-	if err := posts.Update(r.Context(), s.db, id, in); err != nil {
-		s.postError(w, err)
+	added, err := s.ingestUploads(r, sub.storeGPS)
+	if err != nil {
+		fail(err.Error())
 		return
 	}
-	http.Redirect(w, r, "/p/"+strconv.FormatInt(id, 10), http.StatusSeeOther)
+	removed, err := posts.Update(r.Context(), s.db, p.ID, in, sub.remove, added)
+	if err != nil {
+		s.discard(added)
+		switch {
+		case errors.Is(err, posts.ErrEmptyPost):
+			fail(err.Error())
+		default:
+			s.postError(w, err)
+		}
+		return
+	}
+	s.store.Remove(removed...)
+	done(w, r, "/p/"+strconv.FormatInt(p.ID, 10))
 }
 
 func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
@@ -170,33 +337,51 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := posts.Delete(r.Context(), s.db, id); err != nil {
+	files, err := posts.Delete(r.Context(), s.db, id)
+	if err != nil {
 		s.postError(w, err)
 		return
 	}
+	s.store.Remove(files...)
 	auth.Redirect(w, r, "/")
 }
 
-func editForm(p posts.Post, form formValues, errMsg string) formData {
-	url := "/p/" + strconv.FormatInt(p.ID, 10)
-	return formData{
-		base: base{"Edit memory"}, Heading: "Edit memory", Action: url, Submit: "Save", Cancel: url,
-		Error: errMsg, Form: form,
-	}
+// --- responses: the upload script asks for JSON, everything else gets HTML ---
+
+func wantsJSON(r *http.Request) bool {
+	return strings.Contains(r.Header.Get("Accept"), "application/json")
 }
 
-func readForm(w http.ResponseWriter, r *http.Request) (formValues, bool) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxFormBytes)
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "Bad request", http.StatusBadRequest)
-		return formValues{}, false
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(v)
+}
+
+// httpError reports a problem as JSON for the upload script and as plain text otherwise.
+func httpError(w http.ResponseWriter, r *http.Request, status int, msg string) {
+	if wantsJSON(r) {
+		writeJSON(w, status, map[string]string{"error": msg})
+		return
 	}
-	return formValues{
-		Caption:  r.PostFormValue("caption"),
-		Location: r.PostFormValue("location"),
-		Date:     r.PostFormValue("date"),
-		Tags:     r.PostFormValue("tags"),
-	}, true
+	http.Error(w, msg, status)
+}
+
+// failForm answers a rejected submission: a JSON error, or the form again with the input kept.
+func (s *Server) failForm(w http.ResponseWriter, r *http.Request, data formData) {
+	if wantsJSON(r) {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": data.Error})
+		return
+	}
+	s.r.page(w, http.StatusUnprocessableEntity, "post_form", data)
+}
+
+func done(w http.ResponseWriter, r *http.Request, url string) {
+	if wantsJSON(r) {
+		writeJSON(w, http.StatusOK, map[string]string{"redirect": url})
+		return
+	}
+	http.Redirect(w, r, url, http.StatusSeeOther)
 }
 
 func postID(w http.ResponseWriter, r *http.Request) (int64, bool) {

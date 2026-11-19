@@ -11,7 +11,10 @@ import (
 	"time"
 )
 
-var ErrNotFound = errors.New("post not found")
+var (
+	ErrNotFound  = errors.New("post not found")
+	ErrEmptyPost = errors.New("Add a caption or at least one photo.")
+)
 
 // DateLayout is the shape stored in posts.date: a naive local time, like <input type=datetime-local>.
 const DateLayout = "2006-01-02T15:04"
@@ -29,6 +32,28 @@ type Post struct {
 	Location string
 	Date     string
 	Tags     []string
+	Photos   []Photo
+}
+
+// Photo is a stored photo. File is the base name the files on disk share (see package photos).
+type Photo struct {
+	ID          int64
+	File        string
+	Width       int
+	Height      int
+	TakenAt     string // empty when unknown
+	Lat, Lon    *float64
+	HasOriginal bool
+}
+
+// NewPhoto is a photo ready to be attached to a post.
+type NewPhoto struct {
+	File        string
+	Width       int
+	Height      int
+	TakenAt     string
+	Lat, Lon    *float64
+	HasOriginal bool
 }
 
 type Input struct {
@@ -39,21 +64,24 @@ type Input struct {
 }
 
 // Clean validates raw form values and returns normalized input. The error text is meant for the user.
-func Clean(caption, location, date, tags string) (Input, error) {
+// An empty date is allowed when dateOptional is set; Create then falls back to the first photo's
+// capture time, or now.
+func Clean(caption, location, date, tags string, dateOptional bool) (Input, error) {
 	in := Input{
 		Caption:  strings.TrimSpace(caption),
 		Location: strings.TrimSpace(location),
 		Tags:     ParseTags(tags),
 	}
 	switch {
-	case in.Caption == "":
-		return in, errors.New("Write something about this memory.")
 	case len(in.Caption) > maxCaption:
 		return in, fmt.Errorf("The caption is too long (max %d characters).", maxCaption)
 	case len(in.Location) > maxLocation:
 		return in, fmt.Errorf("The location is too long (max %d characters).", maxLocation)
 	}
 
+	if date == "" && dateOptional {
+		return in, nil
+	}
 	// Browsers may send seconds when a step is set; keep minute precision either way.
 	t, err := time.Parse(DateLayout, date)
 	if err != nil {
@@ -88,7 +116,21 @@ func ParseTags(s string) []string {
 	return out
 }
 
-func Create(ctx context.Context, db *sql.DB, in Input) (int64, error) {
+// Create inserts a post with its photos. A post needs a caption or at least one photo.
+func Create(ctx context.Context, db *sql.DB, in Input, add []NewPhoto) (int64, error) {
+	if in.Caption == "" && len(add) == 0 {
+		return 0, ErrEmptyPost
+	}
+	if in.Date == "" {
+		in.Date = time.Now().Format(DateLayout)
+		for _, ph := range add {
+			if ph.TakenAt != "" {
+				in.Date = ph.TakenAt
+				break
+			}
+		}
+	}
+
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
@@ -103,52 +145,140 @@ func Create(ctx context.Context, db *sql.DB, in Input) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	if err := insertPhotos(ctx, tx, id, add); err != nil {
+		return 0, err
+	}
 	if err := setTags(ctx, tx, id, in.Tags); err != nil {
 		return 0, err
 	}
 	return id, tx.Commit()
 }
 
-func Update(ctx context.Context, db *sql.DB, id int64, in Input) error {
+// Update changes a post, removes the photos in removeIDs (ignoring ids that belong to other
+// posts) and appends add. It returns the file base names of removed photos so the caller can
+// delete them from disk once the transaction has committed.
+func Update(ctx context.Context, db *sql.DB, id int64, in Input, removeIDs []int64, add []NewPhoto) (removed []string, err error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer tx.Rollback()
 
 	res, err := tx.ExecContext(ctx, `UPDATE posts SET caption = ?, location = ?, date = ?,
 		updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?`, in.Caption, in.Location, in.Date, id)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotFound
+		return nil, ErrNotFound
+	}
+
+	if len(removeIDs) > 0 {
+		args := []any{id}
+		for _, rid := range removeIDs {
+			args = append(args, rid)
+		}
+		marks := placeholders(len(removeIDs))
+		rows, err := tx.QueryContext(ctx, `SELECT file FROM photos WHERE post_id = ? AND id IN (`+marks+`)`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var f string
+			if err := rows.Scan(&f); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			removed = append(removed, f)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM photos WHERE post_id = ? AND id IN (`+marks+`)`, args...); err != nil {
+			return nil, err
+		}
+	}
+
+	if err := insertPhotos(ctx, tx, id, add); err != nil {
+		return nil, err
+	}
+	if in.Caption == "" {
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM photos WHERE post_id = ?`, id).Scan(&n); err != nil {
+			return nil, err
+		}
+		if n == 0 {
+			return nil, ErrEmptyPost
+		}
 	}
 	if err := setTags(ctx, tx, id, in.Tags); err != nil {
-		return err
+		return nil, err
 	}
-	return tx.Commit()
+	return removed, tx.Commit()
 }
 
-func Delete(ctx context.Context, db *sql.DB, id int64) error {
+// Delete removes a post and returns the file base names of its photos for the caller to delete.
+func Delete(ctx context.Context, db *sql.DB, id int64) (files []string, err error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer tx.Rollback()
 
-	res, err := tx.ExecContext(ctx, `DELETE FROM posts WHERE id = ?`, id) // post_tags cascade
+	rows, err := tx.QueryContext(ctx, `SELECT file FROM photos WHERE post_id = ?`, id)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	for rows.Next() {
+		var f string
+		if err := rows.Scan(&f); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		files = append(files, f)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	res, err := tx.ExecContext(ctx, `DELETE FROM posts WHERE id = ?`, id) // photos and post_tags cascade
+	if err != nil {
+		return nil, err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotFound
+		return nil, ErrNotFound
 	}
 	if err := pruneTags(ctx, tx); err != nil {
+		return nil, err
+	}
+	return files, tx.Commit()
+}
+
+func insertPhotos(ctx context.Context, tx *sql.Tx, postID int64, add []NewPhoto) error {
+	if len(add) == 0 {
+		return nil
+	}
+	var pos int
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(position) + 1, 0) FROM photos WHERE post_id = ?`, postID).Scan(&pos); err != nil {
 		return err
 	}
-	return tx.Commit()
+	for i, ph := range add {
+		var takenAt any
+		if ph.TakenAt != "" {
+			takenAt = ph.TakenAt
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO photos (post_id, position, file, width, height, taken_at, lat, lon, has_original)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			postID, pos+i, ph.File, ph.Width, ph.Height, takenAt, ph.Lat, ph.Lon, ph.HasOriginal); err != nil {
+			return err
+		}
+	}
+	return nil
 }
+
+func placeholders(n int) string { return strings.TrimSuffix(strings.Repeat("?,", n), ",") }
 
 // setTags replaces a post's tags, then drops tags no post uses any more so tag lists stay clean.
 func setTags(ctx context.Context, tx *sql.Tx, postID int64, tags []string) error {
@@ -197,7 +327,69 @@ func Get(ctx context.Context, db *sql.DB, id int64) (Post, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, ErrNotFound
 	}
-	return p, err
+	if err != nil {
+		return p, err
+	}
+	one := []Post{p}
+	if err := attachPhotos(ctx, db, one); err != nil {
+		return p, err
+	}
+	return one[0], nil
+}
+
+const photoCols = `id, file, width, height, taken_at, lat, lon, has_original`
+
+// scanPhoto reads photoCols; lead receives any columns selected before them.
+func scanPhoto(row scanner, lead ...any) (Photo, error) {
+	var ph Photo
+	var takenAt sql.NullString
+	var lat, lon sql.NullFloat64
+	dest := append(lead, &ph.ID, &ph.File, &ph.Width, &ph.Height, &takenAt, &lat, &lon, &ph.HasOriginal)
+	if err := row.Scan(dest...); err != nil {
+		return ph, err
+	}
+	ph.TakenAt = takenAt.String
+	if lat.Valid && lon.Valid {
+		ph.Lat, ph.Lon = &lat.Float64, &lon.Float64
+	}
+	return ph, nil
+}
+
+// GetPhoto looks up one photo, for serving its files.
+func GetPhoto(ctx context.Context, db *sql.DB, id int64) (Photo, error) {
+	ph, err := scanPhoto(db.QueryRowContext(ctx, `SELECT `+photoCols+` FROM photos WHERE id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return ph, ErrNotFound
+	}
+	return ph, err
+}
+
+// attachPhotos loads the photos of all given posts in one query.
+func attachPhotos(ctx context.Context, db *sql.DB, list []Post) error {
+	if len(list) == 0 {
+		return nil
+	}
+	index := make(map[int64]int, len(list))
+	args := make([]any, len(list))
+	for i, p := range list {
+		index[p.ID] = i
+		args[i] = p.ID
+	}
+	rows, err := db.QueryContext(ctx, `SELECT post_id, `+photoCols+` FROM photos
+		WHERE post_id IN (`+placeholders(len(list))+`) ORDER BY post_id, position, id`, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var postID int64
+		ph, err := scanPhoto(rows, &postID)
+		if err != nil {
+			return err
+		}
+		list[index[postID]].Photos = append(list[index[postID]].Photos, ph)
+	}
+	return rows.Err()
 }
 
 // Cursor marks the last post of a page. Paging is keyset-based on (date, id), so it stays stable
@@ -251,6 +443,9 @@ func List(ctx context.Context, db *sql.DB, after *Cursor, limit int) (list []Pos
 		list = list[:limit]
 		last := list[limit-1]
 		next = &Cursor{Date: last.Date, ID: last.ID}
+	}
+	if err := attachPhotos(ctx, db, list); err != nil {
+		return nil, nil, err
 	}
 	return list, next, nil
 }

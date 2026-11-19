@@ -17,6 +17,7 @@ import (
 	"github.com/sudhanva/orca/internal/auth"
 	"github.com/sudhanva/orca/internal/config"
 	"github.com/sudhanva/orca/internal/db"
+	"github.com/sudhanva/orca/internal/photos"
 	"github.com/sudhanva/orca/internal/server"
 	"github.com/sudhanva/orca/web"
 )
@@ -48,13 +49,18 @@ func run() error {
 	// Closing checkpoints the WAL.
 	defer database.Close()
 
+	store, err := photos.NewStore(cfg.UploadsDir)
+	if err != nil {
+		return err
+	}
+
 	var assets fs.FS = web.FS
 	if *dev {
 		assets = os.DirFS("web")
 	}
 
 	am := auth.New(cfg.Username, cfg.Password, cfg.SessionSecret, cfg.SessionTTL, cfg.CookieSecure)
-	srv, err := server.New(cfg, database, am, assets, *dev)
+	srv, err := server.New(cfg, database, store, am, assets, *dev)
 	if err != nil {
 		return err
 	}

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"database/sql"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -14,23 +15,47 @@ import (
 	"github.com/sudhanva/orca/internal/auth"
 	"github.com/sudhanva/orca/internal/config"
 	"github.com/sudhanva/orca/internal/db"
+	"github.com/sudhanva/orca/internal/photos"
 	"github.com/sudhanva/orca/web"
 )
 
-func testConfig() *config.Config {
+func testConfig(uploads string) *config.Config {
 	return &config.Config{
 		Username:      "me",
 		Password:      "pw",
 		SessionSecret: []byte(strings.Repeat("s", 32)),
 		SessionTTL:    time.Hour,
+		ThumbSize:     200,
+		MaxUploadMB:   10,
+		UploadsDir:    uploads,
 	}
 }
 
 // newTestServer builds the real handler. dev=true reads ./web from disk, dev=false uses the
 // embedded copy, so both asset paths get exercised.
 func newTestServer(t *testing.T, dev bool) http.Handler {
+	return newTestEnv(t, dev, nil).h
+}
+
+// testEnv exposes what tests need to look behind the HTTP interface.
+type testEnv struct {
+	h       http.Handler
+	db      *sql.DB
+	uploads string
+}
+
+// newTestEnv lets a test adjust the config and returns the database and uploads directory too.
+func newTestEnv(t *testing.T, dev bool, tweak func(*config.Config)) testEnv {
 	t.Helper()
-	cfg := testConfig()
+	uploads := filepath.Join(t.TempDir(), "uploads")
+	cfg := testConfig(uploads)
+	if tweak != nil {
+		tweak(cfg)
+	}
+	store, err := photos.NewStore(uploads)
+	if err != nil {
+		t.Fatal(err)
+	}
 	d, err := db.Open(filepath.Join(t.TempDir(), "photos.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -42,7 +67,7 @@ func newTestServer(t *testing.T, dev bool) http.Handler {
 		assets = os.DirFS("../../web")
 	}
 	am := auth.New(cfg.Username, cfg.Password, cfg.SessionSecret, cfg.SessionTTL, false)
-	s, err := New(cfg, d, am, assets, dev)
+	s, err := New(cfg, d, store, am, assets, dev)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +76,7 @@ func newTestServer(t *testing.T, dev bool) http.Handler {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return h
+	return testEnv{h: h, db: d, uploads: uploads}
 }
 
 func do(h http.Handler, method, target string, form url.Values, mutate ...func(*http.Request)) *httptest.ResponseRecorder {
@@ -118,6 +143,7 @@ func TestStaticAssetsArePublic(t *testing.T) {
 		for path, wantType := range map[string]string{
 			"/static/styles.css":  "text/css",
 			"/static/htmx.min.js": "javascript",
+			"/static/app.js":      "javascript",
 		} {
 			rec := do(h, "GET", path, nil)
 			if rec.Code != 200 || !strings.Contains(rec.Header().Get("Content-Type"), wantType) {
