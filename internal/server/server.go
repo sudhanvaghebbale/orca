@@ -24,18 +24,17 @@ type Server struct {
 	loginFailDelay time.Duration
 }
 
-// pageData is the common input to every template.
-type pageData struct {
-	Title    string
+// base is embedded in every page's template data; layout.html reads .Title.
+type base struct{ Title string }
+
+type loginData struct {
+	base
 	Error    string
 	Username string
-
-	KeepOriginals   bool
-	StoreGPSDefault bool
 }
 
 func New(cfg *config.Config, db *sql.DB, am *auth.Manager, assets fs.FS, dev bool) (*Server, error) {
-	r, err := newRenderer(assets, dev, "login", "home")
+	r, err := newRenderer(assets, dev, "login", "feed", "post", "post_form")
 	if err != nil {
 		return nil, err
 	}
@@ -53,7 +52,13 @@ func (s *Server) Handler() (http.Handler, error) {
 	}
 
 	protected := http.NewServeMux()
-	protected.HandleFunc("GET /{$}", s.handleHome)
+	protected.HandleFunc("GET /{$}", s.handleFeed)
+	protected.HandleFunc("GET /new", s.handleNewForm)
+	protected.HandleFunc("POST /new", s.handleCreate)
+	protected.HandleFunc("GET /p/{id}", s.handlePost)
+	protected.HandleFunc("GET /p/{id}/edit", s.handleEditForm)
+	protected.HandleFunc("POST /p/{id}", s.handleUpdate)
+	protected.HandleFunc("POST /p/{id}/delete", s.handleDelete)
 	protected.HandleFunc("POST /logout", s.handleLogout)
 	protected.HandleFunc("/", s.handleNotFound)
 
@@ -84,13 +89,6 @@ func (s *Server) staticHandler(static fs.FS) http.Handler {
 	})
 }
 
-func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
-	s.r.page(w, http.StatusOK, "home", pageData{
-		KeepOriginals:   s.cfg.KeepOriginals,
-		StoreGPSDefault: s.cfg.StoreGPSDefault,
-	})
-}
-
 func (s *Server) handleNotFound(w http.ResponseWriter, r *http.Request) {
 	http.Error(w, "Not found", http.StatusNotFound)
 }
@@ -100,7 +98,7 @@ func (s *Server) handleLoginPage(w http.ResponseWriter, r *http.Request) {
 		auth.Redirect(w, r, "/")
 		return
 	}
-	s.r.page(w, http.StatusOK, "login", pageData{Title: "Sign in"})
+	s.r.page(w, http.StatusOK, "login", loginData{base: base{"Sign in"}})
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -114,7 +112,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if !s.auth.CheckCredentials(username, password) {
 		// Slows down guessing.
 		time.Sleep(s.loginFailDelay)
-		data := pageData{Title: "Sign in", Error: "Wrong username or password", Username: username}
+		data := loginData{base: base{"Sign in"}, Error: "Wrong username or password", Username: username}
 		if r.Header.Get("HX-Request") == "true" {
 			// htmx only swaps 2xx responses, so the re-rendered form goes out as 200.
 			s.r.fragment(w, http.StatusOK, "login", "login_form", data)

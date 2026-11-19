@@ -164,7 +164,7 @@ func TestLoginLogoutFlow(t *testing.T) {
 		cookie := loginCookie(t, h)
 
 		rec = do(h, "GET", "/", nil, withCookie(cookie))
-		if rec.Code != 200 || !strings.Contains(rec.Body.String(), "Signed in.") {
+		if rec.Code != 200 || !strings.Contains(rec.Body.String(), "No memories yet") {
 			t.Errorf("home: code=%d", rec.Code)
 		}
 

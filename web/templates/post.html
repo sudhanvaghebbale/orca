@@ -1,0 +1,14 @@
+{{define "content"}}
+{{template "topbar" .}}
+<main class="detail">
+  <p class="meta">{{.Post.DateLong}}{{if .Post.Location}} · {{.Post.Location}}{{end}}</p>
+  <p class="caption">{{.Post.Caption}}</p>
+  {{template "tags" .Post.Tags}}
+  <div class="actions">
+    <a class="btn btn-quiet" href="/p/{{.Post.ID}}/edit">Edit</a>
+    <form method="post" action="/p/{{.Post.ID}}/delete" hx-post="/p/{{.Post.ID}}/delete" hx-confirm="Delete this memory? This can't be undone.">
+      <button class="btn btn-danger" type="submit">Delete</button>
+    </form>
+  </div>
+</main>
+{{end}}

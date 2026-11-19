@@ -1,0 +1,25 @@
+{{define "content"}}
+{{template "topbar" .}}
+<main class="feed">
+  {{if .Items}}
+    {{template "feed_page" .}}
+  {{else}}
+    <p class="empty">No memories yet. <a href="/new">Add your first one.</a></p>
+  {{end}}
+</main>
+{{end}}
+
+{{/* One page of posts. htmx swaps the "more" sentinel for the next page as it scrolls into view. */}}
+{{define "feed_page"}}
+{{range .Items}}
+  {{if .Heading}}<h2 class="month">{{.Heading}}</h2>{{end}}
+  <article class="card">
+    <a class="card-link" href="/p/{{.ID}}">
+      <p class="meta">{{.DateLabel}}{{if .Location}} · {{.Location}}{{end}}</p>
+      <p class="caption">{{.Caption}}</p>
+    </a>
+    {{template "tags" .Tags}}
+  </article>
+{{end}}
+{{if .Next}}<div class="more" hx-get="/?after={{.Next | urlquery}}" hx-trigger="revealed" hx-swap="outerHTML">Loading…</div>{{end}}
+{{end}}

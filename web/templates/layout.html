@@ -22,3 +22,17 @@
 </body>
 </html>
 {{end}}
+
+{{define "topbar"}}
+<header class="bar">
+  <a class="brand" href="/">Orca</a>
+  <nav>
+    <a class="btn" href="/new">New</a>
+    <form method="post" action="/logout">
+      <button class="btn btn-quiet" type="submit">Log out</button>
+    </form>
+  </nav>
+</header>
+{{end}}
+
+{{define "tags"}}{{if .}}<ul class="tags">{{range .}}<li>#{{.}}</li>{{end}}</ul>{{end}}{{end}}

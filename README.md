@@ -4,7 +4,7 @@ A private, self-hosted, single-user photo journal: a feed of posts, each with ph
 location, a date and tags. Written in Go as one static binary, with server-rendered pages and
 [htmx](https://htmx.org). No Node, no npm.
 
-> Work in progress. So far: login and the app skeleton. See the milestones below.
+> Work in progress. So far: login, and text posts with a feed and tags. See the milestones below.
 
 ## Run it
 
@@ -30,6 +30,7 @@ cmd/orca/            server entrypoint
 internal/config/     .env loader + validation
 internal/db/         SQLite (pure Go, WAL) + embedded migrations
 internal/auth/       signed session cookie, login guard
+internal/posts/      posts and tags: queries, validation, keyset pagination
 internal/server/     routes, middleware, template rendering
 web/                 templates and static assets (embedded into the binary)
 ```
@@ -42,8 +43,8 @@ web/                 templates and static assets (embedded into the binary)
 
 ## Milestones
 
-1. Skeleton and auth (this commit)
-2. Posts without photos
+1. Skeleton and auth (done)
+2. Posts without photos (done)
 3. Photos: upload, thumbnails, EXIF, lightbox
 4. Search and tag filters
 5. Import tool

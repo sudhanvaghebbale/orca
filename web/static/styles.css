@@ -47,7 +47,12 @@ h1 { margin: 0; font-size: 1.5rem; letter-spacing: -0.01em; }
   border-bottom: 1px solid var(--line);
 }
 
-.home > p { padding: 0 1rem; }
+.brand { font-size: 1.25rem; font-weight: 700; letter-spacing: -0.01em; color: inherit; text-decoration: none; }
+
+.bar nav { display: flex; align-items: center; gap: 0.5rem; }
+.bar nav form { margin: 0; }
+
+a { color: var(--accent); }
 
 /* --- Login --- */
 
@@ -84,6 +89,8 @@ input:focus-visible,
 }
 
 .btn {
+  display: inline-block;
+  text-decoration: none;
   font: inherit;
   font-weight: 600;
   padding: 0.7rem 1rem;
@@ -103,3 +110,52 @@ input:focus-visible,
 }
 
 .error { margin: 0; color: var(--danger); font-size: 0.9rem; }
+
+.btn-danger { background: var(--danger); color: var(--bg); }
+
+/* --- Feed, post detail, editor --- */
+
+.feed, .detail, .editor { max-width: 40rem; margin: 0 auto; padding: 1rem; }
+
+.month {
+  margin: 1.75rem 0 0.5rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.card { padding: 0.9rem 0; border-bottom: 1px solid var(--line); }
+
+.card-link { display: block; color: inherit; text-decoration: none; }
+
+.meta { margin: 0 0 0.25rem; font-size: 0.85rem; color: var(--muted); }
+
+/* Preserve the line breaks the author typed. */
+.caption { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.tags { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.6rem 0 0; padding: 0; list-style: none; font-size: 0.85rem; color: var(--muted); }
+
+.empty, .more { padding: 2rem 0; text-align: center; color: var(--muted); }
+
+.detail .caption { font-size: 1.1rem; }
+
+.actions { display: flex; align-items: center; gap: 0.5rem; margin-top: 1.5rem; }
+.actions form { margin: 0; }
+
+.editor h1 { margin-bottom: 1rem; }
+.editor form { display: grid; gap: 1rem; }
+
+textarea {
+  font: inherit;
+  font-size: 16px;
+  padding: 0.65rem 0.75rem;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  resize: vertical;
+}
+
+textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

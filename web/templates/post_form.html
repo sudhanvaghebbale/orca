@@ -1,0 +1,29 @@
+{{define "content"}}
+{{template "topbar" .}}
+<main class="editor">
+  <h1>{{.Heading}}</h1>
+  <form method="post" action="{{.Action}}">
+    <label>
+      <span>Caption</span>
+      <textarea name="caption" rows="6" maxlength="5000" required autofocus>{{.Form.Caption}}</textarea>
+    </label>
+    <label>
+      <span>Where</span>
+      <input name="location" value="{{.Form.Location}}" maxlength="200" autocomplete="off">
+    </label>
+    <label>
+      <span>When</span>
+      <input name="date" type="datetime-local" value="{{.Form.Date}}" required>
+    </label>
+    <label>
+      <span>Tags</span>
+      <input name="tags" value="{{.Form.Tags}}" placeholder="beach, road-trip" autocapitalize="none" autocomplete="off">
+    </label>
+    {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+    <div class="actions">
+      <button class="btn" type="submit">{{.Submit}}</button>
+      <a class="btn btn-quiet" href="{{.Cancel}}">Cancel</a>
+    </div>
+  </form>
+</main>
+{{end}}
