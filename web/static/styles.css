@@ -1,0 +1,105 @@
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff;
+  --fg: #16181d;
+  --muted: #6a707c;
+  --line: #e3e5ea;
+  --accent: #1f6feb;
+  --accent-fg: #ffffff;
+  --danger: #c62828;
+  --radius: 10px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111214;
+    --fg: #ececef;
+    --muted: #9399a6;
+    --line: #2a2d34;
+    --accent: #5b9bff;
+    --accent-fg: #0b0c0e;
+    --danger: #ff7b72;
+  }
+}
+
+* { box-sizing: border-box; }
+
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  /* Keep content clear of the notch and home indicator when installed as a PWA. */
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  min-height: 100dvh;
+}
+
+h1 { margin: 0; font-size: 1.5rem; letter-spacing: -0.01em; }
+
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.home > p { padding: 0 1rem; }
+
+/* --- Login --- */
+
+.login {
+  max-width: 22rem;
+  margin: 0 auto;
+  padding: 18vh 1.25rem 2rem;
+}
+
+.login h1 { font-size: 2rem; }
+
+.tagline { margin: 0.25rem 0 2rem; color: var(--muted); }
+
+.login form { display: grid; gap: 1rem; }
+
+label { display: grid; gap: 0.25rem; }
+label > span { font-size: 0.875rem; color: var(--muted); }
+
+/* 16px keeps iOS Safari from zooming the page when an input is focused. */
+input {
+  font: inherit;
+  font-size: 16px;
+  padding: 0.65rem 0.75rem;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+input:focus-visible,
+.btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.btn {
+  font: inherit;
+  font-weight: 600;
+  padding: 0.7rem 1rem;
+  color: var(--accent-fg);
+  background: var(--accent);
+  border: 0;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.btn-quiet {
+  padding: 0.4rem 0.75rem;
+  color: var(--fg);
+  background: transparent;
+  border: 1px solid var(--line);
+  font-weight: 500;
+}
+
+.error { margin: 0; color: var(--danger); font-size: 0.9rem; }
