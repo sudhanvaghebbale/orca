@@ -51,15 +51,52 @@
     }
   }
 
+  // --- Photo picker: choose photos, see them as previews, remove any before saving ---
+  // The browser keeps one list per file input, and can't drop a single file from it, so the chosen
+  // files are kept here and the input is emptied after each pick.
+  const picked = [];
+
+  function renderPicks(form) {
+    const strip = form.querySelector('[data-thumbs]');
+    strip.querySelectorAll('[data-pick]').forEach((tile) => { URL.revokeObjectURL(tile.dataset.url); tile.remove(); });
+    const addTile = strip.querySelector('.add');
+    picked.forEach((file, i) => {
+      const tile = document.createElement('div');
+      tile.className = 'thumb';
+      tile.setAttribute('data-pick', '');
+      tile.dataset.url = URL.createObjectURL(file);
+      const img = document.createElement('img');
+      img.src = tile.dataset.url;
+      img.alt = '';
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'x';
+      remove.setAttribute('aria-label', `Remove ${file.name}`);
+      remove.innerHTML = '<svg class="ic" aria-hidden="true"><use href="#i-x"/></svg>';
+      remove.addEventListener('click', () => { picked.splice(i, 1); renderPicks(form); });
+      tile.append(img, remove);
+      strip.insertBefore(tile, addTile);
+    });
+  }
+
+  document.addEventListener('change', (event) => {
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement) || input.type !== 'file' || input.name !== 'photo' || !input.form) return;
+    picked.push(...input.files);
+    input.value = '';
+    renderPicks(input.form);
+  });
+
+  // --- Saving: shrink the photos, send everything with progress, then go to the memory ---
   document.addEventListener('submit', async (event) => {
     const form = event.target;
     if (!(form instanceof HTMLFormElement) || !form.hasAttribute('data-upload')) return;
-    const input = form.querySelector('input[type=file]');
-    if (!input || !input.files.length) return; // nothing to upload: let the browser submit normally
+    if (!picked.length) return; // nothing to upload: let the browser submit normally
     event.preventDefault();
 
     const button = form.querySelector('button[type=submit]');
     const progress = form.querySelector('progress');
+    const note = form.querySelector('[data-note]');
     const errorBox = form.querySelector('[data-error]');
     const label = button.textContent;
     const keepOriginals = form.hasAttribute('data-keep-originals');
@@ -68,25 +105,28 @@
       errorBox.textContent = message;
       errorBox.hidden = false;
       progress.hidden = true;
+      note.hidden = true;
       button.disabled = false;
       button.textContent = label;
     };
 
     button.disabled = true;
+    button.textContent = 'Saving…';
     errorBox.hidden = true;
+    note.hidden = false;
     const data = new FormData(form);
     data.delete('photo');
 
-    const files = [...input.files];
+    const files = [...picked];
     for (const [n, file] of files.entries()) {
-      button.textContent = `Preparing ${n + 1} of ${files.length}…`;
+      note.textContent = `Preparing photo ${n + 1} of ${files.length}…`;
       const blob = keepOriginals ? file : await shrink(file);
       const name = blob === file ? file.name : file.name.replace(/\.[^.]+$/, '') + '.jpg';
       data.append('photo', blob, name);
       data.append('exif', await exifPart(file), 'exif.jpg');
     }
 
-    button.textContent = 'Uploading…';
+    note.textContent = 'Uploading…';
     const xhr = new XMLHttpRequest();
     xhr.open('POST', form.action);
     xhr.setRequestHeader('Accept', 'application/json');
@@ -94,6 +134,7 @@
       if (!e.lengthComputable) return;
       progress.hidden = false;
       progress.value = (e.loaded / e.total) * 100;
+      note.textContent = `Uploading ${Math.round(progress.value)}%`;
     };
     xhr.onload = () => {
       if (xhr.responseURL.endsWith('/login')) { // the session expired mid-upload

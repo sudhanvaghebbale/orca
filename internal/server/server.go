@@ -44,6 +44,8 @@ type base struct {
 	Nav string
 	// Back, when set, replaces the wordmark in the phone top bar with a back link to this URL.
 	Back string
+	// Sheet marks a full-screen form: on phones the top bar and tab bar give way to the form's own header.
+	Sheet bool
 }
 
 type loginData struct {

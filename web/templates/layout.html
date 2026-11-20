@@ -23,7 +23,7 @@
   <script src="{{asset "/static/app.js"}}" defer></script>
   {{block "head" .}}{{end}}
 </head>
-<body{{if .Nav}} class="app"{{end}}>
+<body{{if .Nav}} class="app{{if .Sheet}} sheet{{end}}"{{end}}>
 {{template "icons"}}
 {{if .Nav}}
 <div class="shell">

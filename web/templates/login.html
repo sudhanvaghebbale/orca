@@ -1,22 +1,26 @@
+{{define "head"}}<script src="{{asset "/static/art.js"}}" defer></script>{{end}}
+
 {{define "main"}}
-<main class="login">
-  <h1>Orca</h1>
+<main class="signin">
+  <div class="mosaic" aria-hidden="true">
+    <div><canvas class="art" data-scene="lake" data-seed="41" width="240" height="320"></canvas></div>
+    <div><canvas class="art" data-scene="dunes" data-seed="43" width="240" height="320"></canvas></div>
+    <div><canvas class="art" data-scene="forest" data-seed="47" width="240" height="320"></canvas></div>
+  </div>
+  <h1 class="brand">Orca</h1>
   <p class="tagline">Your private memories.</p>
   {{template "login_form" .}}
+  <p class="fine">{{template "ic" "lock"}}Private. Only you can see this.</p>
 </main>
 {{end}}
 
 {{/* Swapped in place by htmx when a login attempt fails; also rendered inside the full page. */}}
 {{define "login_form"}}
 <form method="post" action="/login" hx-post="/login" hx-target="this" hx-swap="outerHTML">
-  <label>
-    <span>Username</span>
-    <input name="username" value="{{.Username}}" autocomplete="username" autocapitalize="none" autocorrect="off" required {{if not .Error}}autofocus{{end}}>
-  </label>
-  <label>
-    <span>Password</span>
-    <input name="password" type="password" autocomplete="current-password" required {{if .Error}}autofocus{{end}}>
-  </label>
+  <label class="vh" for="username">Username</label>
+  <input class="fld" id="username" name="username" value="{{.Username}}" placeholder="Username" autocomplete="username" autocapitalize="none" autocorrect="off" required {{if not .Error}}autofocus{{end}}>
+  <label class="vh" for="password">Password</label>
+  <input class="fld" id="password" name="password" type="password" placeholder="Password" autocomplete="current-password" required {{if .Error}}autofocus{{end}}>
   {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
   <button class="btn" type="submit">Sign in</button>
 </form>

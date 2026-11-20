@@ -56,7 +56,7 @@ type formData struct {
 
 func (s *Server) newForm(v formValues, storeGPS bool, errMsg string) formData {
 	return formData{
-		base: base{Title: "New memory", Nav: "new"}, Heading: "New memory", Action: "/new", Submit: "Save", Cancel: "/",
+		base: base{Title: "New memory", Nav: "new", Sheet: true}, Heading: "New memory", Action: "/new", Submit: "Save", Cancel: "/",
 		Error: errMsg, Form: v, DateOptional: true, KeepOriginals: s.cfg.KeepOriginals, StoreGPS: storeGPS,
 	}
 }
@@ -64,7 +64,7 @@ func (s *Server) newForm(v formValues, storeGPS bool, errMsg string) formData {
 func (s *Server) editForm(p posts.Post, v formValues, storeGPS bool, errMsg string) formData {
 	url := "/p/" + strconv.FormatInt(p.ID, 10)
 	return formData{
-		base: base{Title: "Edit memory", Nav: "other"}, Heading: "Edit memory", Action: url, Submit: "Save", Cancel: url,
+		base: base{Title: "Edit memory", Nav: "other", Sheet: true}, Heading: "Edit memory", Action: url, Submit: "Save", Cancel: url,
 		Error: errMsg, Form: v, Photos: p.Photos, KeepOriginals: s.cfg.KeepOriginals, StoreGPS: storeGPS,
 	}
 }

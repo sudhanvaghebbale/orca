@@ -89,7 +89,7 @@ func TestPagesReferenceVersionedAssets(t *testing.T) {
 		}
 	}
 	found := versionedRe.FindAllStringSubmatch(body, -1)
-	if len(found) != 3 { // stylesheet, htmx, app.js
+	if len(found) != 4 { // stylesheet, htmx, app.js, and the sign-in artwork script
 		t.Fatalf("versioned asset links = %v", found)
 	}
 
