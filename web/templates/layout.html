@@ -97,13 +97,21 @@
 {{/* A post's tags as links; used under captions on every page. */}}
 {{define "tags"}}{{range .}} <a class="tag" href="/tag/{{.}}">#{{.}}</a>{{end}}{{end}}
 
+{{/* A memory's heart. Needs .ID and .Favorite; htmx replaces it in place, and it works as a plain form too. */}}
+{{define "heart"}}
+<form class="heart-form" id="heart-{{.ID}}" method="post" action="/p/{{.ID}}/favourite" hx-post="/p/{{.ID}}/favourite" hx-target="this" hx-swap="outerHTML">
+  <input type="hidden" name="on" value="{{if .Favorite}}0{{else}}1{{end}}">
+  <button class="icon-btn heart{{if .Favorite}} on{{end}}" type="submit" aria-pressed="{{if .Favorite}}true{{else}}false{{end}}" aria-label="{{if .Favorite}}Remove from favourites{{else}}Add to favourites{{end}}">{{template "ic" "heart"}}</button>
+</form>
+{{end}}
+
 {{/* The row of circles at the top of the feed and the archive: "All" and the busiest tags. */}}
 {{define "highlights"}}
 {{if .}}
   <nav class="hls" aria-label="Tags">
     {{range .}}
       <a class="hl" href="{{.URL}}"{{if .Active}} aria-current="page"{{end}}>
-        <span class="ring">{{if .PhotoID}}<img src="/photos/{{.PhotoID}}/thumb?v={{.File}}" alt="" loading="lazy">{{else}}<span class="glyph">{{template "ic" "hash"}}</span>{{end}}</span>
+        <span class="ring">{{if .PhotoID}}<img src="/photos/{{.PhotoID}}/thumb?v={{.File}}" alt="" loading="lazy">{{else if .Heart}}<span class="glyph fav">{{template "ic" "heart"}}</span>{{else}}<span class="glyph">{{template "ic" "hash"}}</span>{{end}}</span>
         <span class="lbl">{{.Label}}</span>
       </a>
     {{end}}

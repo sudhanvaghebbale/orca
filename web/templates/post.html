@@ -14,6 +14,7 @@
   {{end}}
   <div class="actions">
     <div class="left">
+      {{template "heart" .Post}}
       <a class="icon-btn" href="/p/{{.Post.ID}}/edit" aria-label="Edit">{{template "ic" "pencil"}}</a>
     </div>
     {{if gt (len .Post.Photos) 1}}<div class="dots" aria-hidden="true">{{range $i, $p := .Post.Photos}}<i{{if not $i}} class="on"{{end}}></i>{{end}}</div>{{else}}<span></span>{{end}}

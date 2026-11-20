@@ -34,6 +34,7 @@ type Post struct {
 	Date     string
 	Tags     []string
 	Photos   []Photo
+	Favorite bool
 }
 
 // Photo is a stored photo. File is the base name the files on disk share (see package photos).
@@ -221,6 +222,18 @@ func Update(ctx context.Context, db *sql.DB, id int64, in Input, removeIDs []int
 }
 
 // Delete removes a post and returns the file base names of its photos for the caller to delete.
+// SetFavorite marks or unmarks a memory as a favourite. It leaves the memory's other details alone.
+func SetFavorite(ctx context.Context, db *sql.DB, id int64, on bool) error {
+	res, err := db.ExecContext(ctx, `UPDATE posts SET favorite = ? WHERE id = ?`, on, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func Delete(ctx context.Context, db *sql.DB, id int64) (files []string, err error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -311,7 +324,8 @@ func pruneTags(ctx context.Context, tx *sql.Tx) error {
 // splits on them), so a comma is a safe separator.
 const selectPost = `SELECT p.id, p.caption, p.location, p.date,
 	COALESCE((SELECT group_concat(name, ',') FROM
-		(SELECT t.name FROM post_tags pt JOIN tags t ON t.id = pt.tag_id WHERE pt.post_id = p.id ORDER BY t.name)), '')
+		(SELECT t.name FROM post_tags pt JOIN tags t ON t.id = pt.tag_id WHERE pt.post_id = p.id ORDER BY t.name)), ''),
+	p.favorite
 FROM posts p`
 
 type scanner interface{ Scan(dest ...any) error }
@@ -319,7 +333,7 @@ type scanner interface{ Scan(dest ...any) error }
 func scanPost(row scanner) (Post, error) {
 	var p Post
 	var tags string
-	if err := row.Scan(&p.ID, &p.Caption, &p.Location, &p.Date, &tags); err != nil {
+	if err := row.Scan(&p.ID, &p.Caption, &p.Location, &p.Date, &tags, &p.Favorite); err != nil {
 		return p, err
 	}
 	if tags != "" {
@@ -431,6 +445,8 @@ type Filter struct {
 	Query string // free text over caption, location and tags; each word matches as a prefix
 	Tag   string // exact tag name
 	Month string // "2026-11"
+	// Favorites keeps only memories marked as favourites.
+	Favorites bool
 }
 
 const maxQueryWords = 10
@@ -464,6 +480,9 @@ func (f Filter) where() (conds []string, args []any) {
 	if f.Tag != "" {
 		conds = append(conds, `p.id IN (SELECT pt.post_id FROM post_tags pt JOIN tags t ON t.id = pt.tag_id WHERE t.name = ?)`)
 		args = append(args, f.Tag)
+	}
+	if f.Favorites {
+		conds = append(conds, `p.favorite = 1`)
 	}
 	if f.Month != "" {
 		if t, err := time.Parse("2006-01", f.Month); err == nil {

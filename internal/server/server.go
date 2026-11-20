@@ -92,6 +92,7 @@ func (s *Server) Handler() (http.Handler, error) {
 	protected.HandleFunc("GET /p/{id}/edit", s.handleEditForm)
 	protected.HandleFunc("POST /p/{id}", s.handleUpdate)
 	protected.HandleFunc("POST /p/{id}/delete", s.handleDelete)
+	protected.HandleFunc("POST /p/{id}/favourite", s.handleFavourite)
 	protected.HandleFunc("GET /photos/{id}/{kind}", s.handlePhoto)
 	protected.HandleFunc("POST /logout", s.handleLogout)
 	protected.HandleFunc("/", s.handleNotFound)

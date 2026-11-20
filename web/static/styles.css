@@ -89,6 +89,10 @@ h1, h2, h3 { margin: 0; }
   color: inherit; text-decoration: none;
 }
 .icon-btn:hover { background: var(--bg-subtle); }
+.heart-form { display: flex; margin: 0; }
+.heart.on { color: var(--heart); }
+.heart.on .ic { fill: currentColor; }
+.ring .glyph.fav { color: var(--heart); }
 
 .btn {
   display: inline-block; appearance: none; border: 0; cursor: pointer; text-decoration: none;

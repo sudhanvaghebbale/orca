@@ -50,6 +50,7 @@
     {{end}}
     <div class="actions">
       <div class="left">
+        {{template "heart" .}}
         <a class="icon-btn" href="/p/{{.ID}}/edit" aria-label="Edit">{{template "ic" "pencil"}}</a>
       </div>
       {{if gt (len .Photos) 1}}<div class="dots" aria-hidden="true">{{range $i, $p := .Photos}}<i{{if not $i}} class="on"{{end}}></i>{{end}}</div>{{else}}<span></span>{{end}}

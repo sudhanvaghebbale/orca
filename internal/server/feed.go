@@ -68,6 +68,7 @@ type chip struct{ Label, Clear string }
 type highlight struct {
 	Label, URL, File string
 	PhotoID          int64
+	Heart            bool // shows a heart instead of a photo (the Favourites circle)
 	Active           bool
 }
 
@@ -116,14 +117,18 @@ func buildItems(list []posts.Post, prevMonth string, counts map[string]int) []fe
 	return items
 }
 
-// feedURL builds a feed address from a path and whichever filters are set.
-func feedURL(path, query, month, after string) string {
+// feedURL builds a feed address from a path and whichever filters are set. The tag is not a
+// parameter: it is part of the path.
+func feedURL(path string, f posts.Filter, after string) string {
 	v := url.Values{}
-	if query != "" {
-		v.Set("q", query)
+	if f.Query != "" {
+		v.Set("q", f.Query)
 	}
-	if month != "" {
-		v.Set("month", month)
+	if f.Month != "" {
+		v.Set("month", f.Month)
+	}
+	if f.Favorites {
+		v.Set("fav", "1")
 	}
 	if after != "" {
 		v.Set("after", after)
@@ -136,24 +141,37 @@ func feedURL(path, query, month, after string) string {
 
 // feedChips lists the active filters, each with the address that removes just that one.
 func feedChips(path string, f posts.Filter, tag string) []chip {
+	// without returns the address with one filter dropped and the others kept.
+	without := func(to string, drop func(*posts.Filter)) string {
+		g := f
+		g.Tag = ""
+		drop(&g)
+		return feedURL(to, g, "")
+	}
 	var out []chip
 	if tag != "" {
-		out = append(out, chip{Label: "#" + tag, Clear: feedURL("/", f.Query, f.Month, "")})
+		out = append(out, chip{Label: "#" + tag, Clear: without("/", func(*posts.Filter) {})})
+	}
+	if f.Favorites {
+		out = append(out, chip{Label: "Favourites", Clear: without(path, func(g *posts.Filter) { g.Favorites = false })})
 	}
 	if f.Query != "" {
-		out = append(out, chip{Label: "“" + f.Query + "”", Clear: feedURL(path, "", f.Month, "")})
+		out = append(out, chip{Label: "“" + f.Query + "”", Clear: without(path, func(g *posts.Filter) { g.Query = "" })})
 	}
 	if f.Month != "" {
-		out = append(out, chip{Label: monthLabel(f.Month), Clear: feedURL(path, f.Query, "", "")})
+		out = append(out, chip{Label: monthLabel(f.Month), Clear: without(path, func(g *posts.Filter) { g.Month = "" })})
 	}
 	return out
 }
 
-func highlights(rail railData, tag string) []highlight {
-	if len(rail.Tags) == 0 {
+func highlights(rail railData, tag string, favorites bool) []highlight {
+	if len(rail.Tags) == 0 && rail.Stats.Favorites == 0 {
 		return nil
 	}
-	out := []highlight{{Label: "All", URL: "/", File: rail.Stats.CoverFile, PhotoID: rail.Stats.CoverID, Active: tag == ""}}
+	out := []highlight{{Label: "All", URL: "/", File: rail.Stats.CoverFile, PhotoID: rail.Stats.CoverID, Active: tag == "" && !favorites}}
+	if rail.Stats.Favorites > 0 {
+		out = append(out, highlight{Label: "Favourites", URL: "/?fav=1", Heart: true, Active: tag == "" && favorites})
+	}
 	for i, t := range rail.Tags {
 		if i == maxCircles {
 			break
@@ -179,7 +197,7 @@ func (s *Server) buildRail(ctx context.Context, activeMonth string, maxMonths in
 			break
 		}
 		rail.Months = append(rail.Months, monthLink{
-			Label: monthLabel(m.Month), Count: m.Count, URL: feedURL("/", "", m.Month, ""), Active: m.Month == activeMonth,
+			Label: monthLabel(m.Month), Count: m.Count, URL: feedURL("/", posts.Filter{Month: m.Month}, ""), Active: m.Month == activeMonth,
 		})
 	}
 	rail.Tags, err = posts.Tags(ctx, s.db, maxTags)
@@ -199,7 +217,7 @@ func (s *Server) handleTag(w http.ResponseWriter, r *http.Request) {
 // the page the cursor points to, so a month heading isn't repeated across pages.
 func feedParams(w http.ResponseWriter, r *http.Request, tag string) (f posts.Filter, after *posts.Cursor, prevMonth string, ok bool) {
 	q := r.URL.Query()
-	f = posts.Filter{Query: strings.TrimSpace(q.Get("q")), Tag: tag}
+	f = posts.Filter{Query: strings.TrimSpace(q.Get("q")), Tag: tag, Favorites: q.Get("fav") == "1"}
 	if m := q.Get("month"); m != "" {
 		if !posts.ValidMonth(m) {
 			http.Error(w, "Bad request", http.StatusBadRequest)
@@ -250,10 +268,10 @@ func (s *Server) renderFeed(w http.ResponseWriter, r *http.Request, tag string) 
 	data := feedData{
 		base:     base{Title: feedTitle(f, tag), Nav: "home"},
 		Items:    buildItems(list, prevMonth, counts),
-		Filtered: f.Query != "" || f.Tag != "" || f.Month != "",
+		Filtered: f.Query != "" || f.Tag != "" || f.Month != "" || f.Favorites,
 	}
 	if next != nil {
-		data.Next = feedURL(path, f.Query, f.Month, next.String())
+		data.Next = feedURL(path, f, next.String())
 	}
 
 	if after != nil && r.Header.Get("HX-Request") == "true" {
@@ -265,7 +283,7 @@ func (s *Server) renderFeed(w http.ResponseWriter, r *http.Request, tag string) 
 		s.internalError(w, r, err)
 		return
 	}
-	data.Highlights = highlights(data.Rail, tag)
+	data.Highlights = highlights(data.Rail, tag, f.Favorites)
 	data.Chips = feedChips(path, f, tag)
 	s.r.page(w, http.StatusOK, "feed", data)
 }
@@ -276,6 +294,8 @@ func feedTitle(f posts.Filter, tag string) string {
 		return "#" + tag
 	case f.Query != "":
 		return "Search"
+	case f.Favorites:
+		return "Favourites"
 	}
 	return ""
 }

@@ -95,3 +95,35 @@ func TestForeignKeysCascadeOnEveryConnection(t *testing.T) {
 		t.Fatal("expected foreign key violation")
 	}
 }
+
+// A library created before favourites existed gains the flag, off for every memory.
+func TestFavoritesMigrationKeepsExistingPosts(t *testing.T) {
+	d, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "photos.db")+"?_pragma=foreign_keys(1)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+
+	for _, name := range []string{"0001_init", "0002_search"} {
+		body, _ := migrationFiles.ReadFile("migrations/" + name + ".sql")
+		if _, err := d.Exec(string(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d.Exec(`CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT '')`)
+	d.Exec(`INSERT INTO schema_migrations (version) VALUES ('0001_init'), ('0002_search')`)
+	d.Exec(`INSERT INTO posts (id, caption, date) VALUES (1, 'old memory', '2025-01-01T00:00')`)
+
+	if err := Migrate(d); err != nil {
+		t.Fatal(err)
+	}
+	var fav int
+	if err := d.QueryRow(`SELECT favorite FROM posts WHERE id = 1`).Scan(&fav); err != nil || fav != 0 {
+		t.Errorf("favorite = %d, %v", fav, err)
+	}
+	// Search still finds it: the new column must not disturb the full-text index.
+	var id int
+	if err := d.QueryRow(`SELECT rowid FROM posts_fts WHERE posts_fts MATCH 'old'`).Scan(&id); err != nil || id != 1 {
+		t.Errorf("search after migration: %d, %v", id, err)
+	}
+}

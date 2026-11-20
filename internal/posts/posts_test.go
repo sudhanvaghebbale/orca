@@ -544,3 +544,77 @@ func TestStatsAndTags(t *testing.T) {
 		}
 	}
 }
+
+func TestFavorites(t *testing.T) {
+	ctx, d := context.Background(), testDB(t)
+	a := mustCreate(t, d, "first", "2026-01-01T00:00", "x")
+	b := mustCreate(t, d, "second", "2026-01-02T00:00")
+	c := mustCreate(t, d, "third", "2026-01-03T00:00", "x")
+
+	if p, _ := Get(ctx, d, a); p.Favorite {
+		t.Fatal("new memories must not start as favourites")
+	}
+	var before string
+	d.QueryRow(`SELECT updated_at FROM posts WHERE id = ?`, a).Scan(&before)
+
+	for _, id := range []int64{a, c} {
+		if err := SetFavorite(ctx, d, id, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if p, _ := Get(ctx, d, a); !p.Favorite || p.Caption != "first" || len(p.Tags) != 1 {
+		t.Errorf("after favouriting: %+v", p)
+	}
+	var after string
+	d.QueryRow(`SELECT updated_at FROM posts WHERE id = ?`, a).Scan(&after)
+	if after != before {
+		t.Error("favouriting changed updated_at")
+	}
+
+	// The list carries the flag, and the filter keeps only favourites (and combines with others).
+	if got := find(t, d, Filter{Favorites: true}); !reflect.DeepEqual(got, []int64{c, a}) {
+		t.Errorf("favourites: %v", got)
+	}
+	if got := find(t, d, Filter{}); !reflect.DeepEqual(got, []int64{c, b, a}) {
+		t.Errorf("unfiltered: %v", got)
+	}
+	if got := find(t, d, Filter{Favorites: true, Query: "third"}); !reflect.DeepEqual(got, []int64{c}) {
+		t.Errorf("favourites and search: %v", got)
+	}
+	if got := find(t, d, Filter{Favorites: true, Month: "2026-02"}); len(got) != 0 {
+		t.Errorf("favourites and month: %v", got)
+	}
+	list, _, _ := List(ctx, d, Filter{}, nil, 10)
+	if !list[0].Favorite || list[1].Favorite || !list[2].Favorite {
+		t.Errorf("flags in list: %v %v %v", list[0].Favorite, list[1].Favorite, list[2].Favorite)
+	}
+
+	if s, _ := GetStats(ctx, d); s.Favorites != 2 {
+		t.Errorf("stats favourites = %d", s.Favorites)
+	}
+	if months, _ := Months(ctx, d, Filter{Favorites: true}); len(months) != 1 || months[0].Count != 2 {
+		t.Errorf("months under favourites: %v", months)
+	}
+
+	// Turning it off, idempotence, and a missing memory.
+	if err := SetFavorite(ctx, d, a, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetFavorite(ctx, d, a, false); err != nil {
+		t.Errorf("repeating an unfavourite should be fine: %v", err)
+	}
+	if got := find(t, d, Filter{Favorites: true}); !reflect.DeepEqual(got, []int64{c}) {
+		t.Errorf("after unfavouriting: %v", got)
+	}
+	if err := SetFavorite(ctx, d, 999, true); !errors.Is(err, ErrNotFound) {
+		t.Errorf("missing memory: %v", err)
+	}
+
+	// Editing a memory keeps its flag.
+	if _, err := Update(ctx, d, c, Input{Caption: "third, edited", Date: "2026-01-03T00:00"}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := Get(ctx, d, c); !p.Favorite {
+		t.Error("editing cleared the favourite flag")
+	}
+}

@@ -21,8 +21,14 @@
         </select>
         {{template "ic" "down"}}
       </label>
+      {{if .Favorites}}<input type="hidden" name="fav" value="1">{{end}}
       <button class="vh" type="submit">Search</button>
     </form>
+    {{if .Chips}}
+      <div class="filterbar">
+        {{range .Chips}}<a class="chip-link" href="{{.Clear}}" aria-label="Remove filter {{.Label}}">{{.Label}}{{template "ic" "x"}}</a>{{end}}
+      </div>
+    {{end}}
 
     {{template "highlights" .Highlights}}
 
@@ -37,8 +43,8 @@
       {{else}}
         <div class="empty wide-empty">
           {{template "ic" "image"}}
-          <p>{{if .Query}}No memories match.{{else}}No memories yet.{{end}}</p>
-          <a href="{{if .Query}}/archive{{else}}/new{{end}}">{{if .Query}}Show everything{{else}}Add your first one{{end}}</a>
+          <p>{{if or .Query .Favorites}}No memories match.{{else}}No memories yet.{{end}}</p>
+          <a href="{{if or .Query .Favorites}}/archive{{else}}/new{{end}}">{{if or .Query .Favorites}}Show everything{{else}}Add your first one{{end}}</a>
         </div>
       {{end}}
     </div>

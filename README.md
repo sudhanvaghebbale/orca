@@ -4,7 +4,7 @@ A private, self-hosted, single-user photo journal: a feed of posts, each with ph
 location, a date and tags. Written in Go as one static binary, with server-rendered pages and
 [htmx](https://htmx.org). No Node, no npm.
 
-Posts with photos, a month-grouped feed, tags, search, a bulk importer, and an installable PWA.
+A photo-first feed, an archive grid, search, favourites, tags, a bulk importer, and an installable app.
 
 ## Run it
 
@@ -22,6 +22,20 @@ make build        # bin/orca (the server) and bin/orca-import
 ```
 
 Other commands: `make test`, `make vet`. Flags: `-dev` (read `./web` from disk), `-env path/to/.env`.
+
+## Using it
+
+- **Home** is the feed: photos edge to edge (swipe through a memory's photos), grouped by month. The
+  circles at the top are *All*, *Favourites* and your busiest tags, each showing its newest photo.
+  Tap the heart to favourite a memory, and the pencil to edit it.
+- **Search** finds words in captions, places and tags, and lists every month and tag.
+- **New memory** takes photos (with previews you can remove), a caption, a place, a date and tags.
+- **Archive** shows every memory as a grid, with totals, search, a month picker and a Feed/Grid switch.
+- **Account** shows your totals and logs you out. On a computer the tabs become a column on the left,
+  and a column on the right lists months and tags.
+
+The interface follows the system's light or dark setting. Inter and Instrument Serif are bundled and
+served from the binary (SIL Open Font License; see `web/static/fonts/LICENSE.txt`).
 
 ## Deploying
 
@@ -112,8 +126,9 @@ internal/auth/       signed session cookie, login guard
 internal/posts/      posts, photos and tags: queries, validation, keyset pagination
 internal/photos/     image processing, EXIF, file storage
 internal/importer/   folder import: grouping, dates, de-duplication
-internal/server/     routes, middleware, template rendering
-web/                 templates and static assets (embedded into the binary)
+internal/server/     routes, middleware, template rendering, one file per page area
+web/                 templates, styles, fonts and scripts (embedded into the binary)
+tools/               genicons.go, which redraws the app icons
 ```
 
 ## Photos

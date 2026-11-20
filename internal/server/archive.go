@@ -33,6 +33,8 @@ type archiveData struct {
 	Query      string
 	Months     []monthOption
 	Highlights []highlight
+	Favorites  bool
+	Chips      []chip
 }
 
 type monthOption struct {
@@ -99,10 +101,10 @@ func (s *Server) handleArchive(w http.ResponseWriter, r *http.Request) {
 	data := archiveData{
 		base:  base{Title: "Archive", Nav: "archive"},
 		Tiles: buildTiles(list, prevMonth, counts),
-		Query: f.Query,
+		Query: f.Query, Favorites: f.Favorites,
 	}
 	if next != nil {
-		data.Next = feedURL("/archive", f.Query, f.Month, next.String())
+		data.Next = feedURL("/archive", f, next.String())
 	}
 	if after != nil && r.Header.Get("HX-Request") == "true" {
 		s.r.fragment(w, http.StatusOK, "archive", "archive_page", data)
@@ -123,6 +125,11 @@ func (s *Server) handleArchive(w http.ResponseWriter, r *http.Request) {
 	if len(rail.Stats.Since) >= 7 {
 		data.Since = monthLabel(rail.Stats.Since[:7])
 	}
-	data.Highlights = highlights(rail, "")
+	data.Highlights = highlights(rail, "", f.Favorites)
+	if f.Favorites {
+		g := f
+		g.Favorites = false
+		data.Chips = []chip{{Label: "Favourites", Clear: feedURL("/archive", g, "")}}
+	}
 	s.r.page(w, http.StatusOK, "archive", data)
 }
