@@ -30,8 +30,10 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
 
   if (url.pathname.startsWith('/static/')) {
-    // Pages reference their assets as ?v=<content hash>, so a versioned URL never changes.
-    event.respondWith(url.searchParams.has('v') ? cacheFirst(request) : networkFirst(request));
+    // Pages reference their assets as ?v=<content hash>, so a versioned URL never changes, and
+    // font files never change at all. Everything else is checked against the network first.
+    const fixed = url.searchParams.has('v') || url.pathname.startsWith('/static/fonts/');
+    event.respondWith(fixed ? cacheFirst(request) : networkFirst(request));
   } else if (/^\/photos\/\d+\/(thumb|full)$/.test(url.pathname)) {
     event.respondWith(cachedPhoto(request));
   } else if (request.mode === 'navigate') {

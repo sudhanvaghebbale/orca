@@ -1,5 +1,4 @@
-{{define "content"}}
-{{template "topbar" .}}
+{{define "main"}}
 <main class="editor">
   <h1>{{.Heading}}</h1>
   <form method="post" action="{{.Action}}" enctype="multipart/form-data" data-upload{{if .KeepOriginals}} data-keep-originals{{end}}>

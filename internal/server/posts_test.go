@@ -127,7 +127,7 @@ func TestFeedGroupsByMonthAndPaginates(t *testing.T) {
 		createPost(t, h, c, fmt.Sprintf("nov-%02d", i), fmt.Sprintf("2026-11-%02dT09:00", i+1), "")
 	}
 
-	card := regexp.MustCompile(`class="card"`)
+	card := regexp.MustCompile(`<article class="post">`)
 	page1 := do(h, "GET", "/", nil, withCookie(c)).Body.String()
 	if n := len(card.FindAllString(page1, -1)); n != 20 {
 		t.Fatalf("page 1 has %d cards, want 20", n)
@@ -150,7 +150,7 @@ func TestFeedGroupsByMonthAndPaginates(t *testing.T) {
 	if n := len(card.FindAllString(frag, -1)); n != 5 {
 		t.Errorf("page 2 has %d cards, want 5", n)
 	}
-	if strings.Contains(frag, "October 2026") || !strings.Contains(frag, "oct-00") {
+	if strings.Contains(frag, `<h2 class="month">`) || !strings.Contains(frag, "oct-00") {
 		t.Error("month heading repeated across pages, or last post missing")
 	}
 }

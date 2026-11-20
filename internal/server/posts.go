@@ -7,11 +7,9 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
-	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/sudhanva/orca/internal/auth"
 	"github.com/sudhanva/orca/internal/photos"
@@ -19,37 +17,9 @@ import (
 )
 
 const (
-	feedPageSize = 20
-	// maxThumbs is how many photos a feed card previews; the rest show as "+N".
-	maxThumbs = 4
 	// formMemory is how much of a multipart body stays in RAM; the rest spills to temp files.
 	formMemory = 8 << 20
 )
-
-type feedItem struct {
-	posts.Post
-	Heading   string // month heading, set only on the first post of each month
-	DateLabel string
-	Thumbs    []posts.Photo
-	More      int
-}
-
-type monthOption struct {
-	Value, Label string
-	Selected     bool
-}
-
-type feedData struct {
-	base
-	Items []feedItem
-	Next  string // URL of the next page (filters included), empty on the last page
-
-	Action   string // where the search form submits: "/" or "/tag/<name>"
-	Query    string
-	Tag      string
-	Months   []monthOption
-	Filtered bool
-}
 
 type originalLink struct {
 	Num  int
@@ -60,6 +30,8 @@ type originalLink struct {
 type postView struct {
 	posts.Post
 	DateLong  string
+	DateShort string
+	Aspect    string
 	Originals []originalLink
 }
 
@@ -80,134 +52,11 @@ type formData struct {
 	StoreGPS                               bool
 }
 
-func parseDate(date string) time.Time {
-	t, _ := time.Parse(posts.DateLayout, date)
-	return t
-}
-
-// buildItems adds a month heading wherever the month changes. prevMonth is the month of the post
-// just before this page ("" for the first page) so a heading isn't repeated across pages.
-func buildItems(list []posts.Post, prevMonth string) []feedItem {
-	items := make([]feedItem, 0, len(list))
-	for _, p := range list {
-		item := feedItem{Post: p, DateLabel: parseDate(p.Date).Format("2 Jan 2006"), Thumbs: p.Photos}
-		if len(p.Photos) > maxThumbs {
-			item.Thumbs, item.More = p.Photos[:maxThumbs], len(p.Photos)-maxThumbs
-		}
-		if month := p.Date[:7]; month != prevMonth {
-			item.Heading = parseDate(p.Date).Format("January 2006")
-			prevMonth = month
-		}
-		items = append(items, item)
-	}
-	return items
-}
-
-func (s *Server) handleFeed(w http.ResponseWriter, r *http.Request) { s.renderFeed(w, r, "") }
-
-func (s *Server) handleTag(w http.ResponseWriter, r *http.Request) {
-	s.renderFeed(w, r, strings.ToLower(r.PathValue("name")))
-}
-
-// renderFeed serves the feed, optionally narrowed by a tag (from the path) and by ?q= and ?month=.
-// htmx follow-up requests (?after=) get just the next page of posts.
-func (s *Server) renderFeed(w http.ResponseWriter, r *http.Request, tag string) {
-	q := r.URL.Query()
-	f := posts.Filter{Query: strings.TrimSpace(q.Get("q")), Tag: tag}
-	if m := q.Get("month"); m != "" {
-		if !posts.ValidMonth(m) {
-			http.Error(w, "Bad request", http.StatusBadRequest)
-			return
-		}
-		f.Month = m
-	}
-
-	var after *posts.Cursor
-	prevMonth := ""
-	if v := q.Get("after"); v != "" {
-		c, ok := posts.ParseCursor(v)
-		if !ok {
-			http.Error(w, "Bad request", http.StatusBadRequest)
-			return
-		}
-		after, prevMonth = &c, c.Date[:7]
-	}
-
-	list, next, err := posts.List(r.Context(), s.db, f, after, feedPageSize)
-	if err != nil {
-		s.internalError(w, r, err)
-		return
-	}
-	path := "/"
-	if tag != "" {
-		path = "/tag/" + url.PathEscape(tag)
-	}
-	data := feedData{
-		Items: buildItems(list, prevMonth), Action: path, Query: f.Query, Tag: tag,
-		Filtered: f.Query != "" || f.Tag != "" || f.Month != "",
-	}
-	if next != nil {
-		data.Next = nextURL(path, f, next)
-	}
-
-	if after != nil && r.Header.Get("HX-Request") == "true" {
-		s.r.fragment(w, http.StatusOK, "feed", "feed_page", data)
-		return
-	}
-
-	months, err := posts.Months(r.Context(), s.db, f)
-	if err != nil {
-		s.internalError(w, r, err)
-		return
-	}
-	for _, m := range months {
-		data.Months = append(data.Months, monthOption{
-			Value:    m.Month,
-			Label:    fmt.Sprintf("%s (%d)", parseDate(m.Month+"-01T00:00").Format("January 2006"), m.Count),
-			Selected: m.Month == f.Month,
-		})
-	}
-	switch {
-	case tag != "":
-		data.Title = "#" + tag
-	case f.Query != "":
-		data.Title = "Search"
-	}
-	s.r.page(w, http.StatusOK, "feed", data)
-}
-
-// nextURL is the link the infinite-scroll sentinel follows: same page, same filters, next cursor.
-func nextURL(path string, f posts.Filter, next *posts.Cursor) string {
-	v := url.Values{}
-	if f.Query != "" {
-		v.Set("q", f.Query)
-	}
-	if f.Month != "" {
-		v.Set("month", f.Month)
-	}
-	v.Set("after", next.String())
-	return path + "?" + v.Encode()
-}
-
-func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
-	p, ok := s.loadPost(w, r)
-	if !ok {
-		return
-	}
-	view := postView{Post: p, DateLong: parseDate(p.Date).Format("Monday, 2 January 2006 · 15:04")}
-	for i, ph := range p.Photos {
-		if ph.HasOriginal {
-			view.Originals = append(view.Originals, originalLink{Num: i + 1, ID: ph.ID, File: ph.File})
-		}
-	}
-	s.r.page(w, http.StatusOK, "post", postData{base: base{"Memory"}, Post: view})
-}
-
 // --- forms ---
 
 func (s *Server) newForm(v formValues, storeGPS bool, errMsg string) formData {
 	return formData{
-		base: base{"New memory"}, Heading: "New memory", Action: "/new", Submit: "Save", Cancel: "/",
+		base: base{Title: "New memory", Nav: "new"}, Heading: "New memory", Action: "/new", Submit: "Save", Cancel: "/",
 		Error: errMsg, Form: v, DateOptional: true, KeepOriginals: s.cfg.KeepOriginals, StoreGPS: storeGPS,
 	}
 }
@@ -215,7 +64,7 @@ func (s *Server) newForm(v formValues, storeGPS bool, errMsg string) formData {
 func (s *Server) editForm(p posts.Post, v formValues, storeGPS bool, errMsg string) formData {
 	url := "/p/" + strconv.FormatInt(p.ID, 10)
 	return formData{
-		base: base{"Edit memory"}, Heading: "Edit memory", Action: url, Submit: "Save", Cancel: url,
+		base: base{Title: "Edit memory", Nav: "other"}, Heading: "Edit memory", Action: url, Submit: "Save", Cancel: url,
 		Error: errMsg, Form: v, Photos: p.Photos, KeepOriginals: s.cfg.KeepOriginals, StoreGPS: storeGPS,
 	}
 }

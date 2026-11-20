@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/sudhanva/orca/internal/auth"
@@ -35,8 +36,15 @@ func init() {
 	mime.AddExtensionType(".webmanifest", "application/manifest+json")
 }
 
-// base is embedded in every page's template data; layout.html reads .Title.
-type base struct{ Title string }
+// base is embedded in every page's template data; layout.html reads all three fields.
+type base struct {
+	Title string
+	// Nav names the active tab ("home", "search", "new", "account"), or "other" for pages with no
+	// tab of their own. An empty Nav means no app chrome at all (the sign-in page).
+	Nav string
+	// Back, when set, replaces the wordmark in the phone top bar with a back link to this URL.
+	Back string
+}
 
 type loginData struct {
 	base
@@ -53,7 +61,7 @@ func New(cfg *config.Config, db *sql.DB, store *photos.Store, am *auth.Manager, 
 		}
 		version = v
 	}
-	r, err := newRenderer(assets, dev, version, "login", "feed", "post", "post_form", "error")
+	r, err := newRenderer(assets, dev, version, "login", "feed", "post", "post_form", "error", "search", "account")
 	if err != nil {
 		return nil, err
 	}
@@ -73,6 +81,8 @@ func (s *Server) Handler() (http.Handler, error) {
 	protected := http.NewServeMux()
 	protected.HandleFunc("GET /{$}", s.handleFeed)
 	protected.HandleFunc("GET /tag/{name}", s.handleTag)
+	protected.HandleFunc("GET /search", s.handleSearch)
+	protected.HandleFunc("GET /account", s.handleAccount)
 	protected.HandleFunc("GET /new", s.handleNewForm)
 	protected.HandleFunc("POST /new", s.handleCreate)
 	protected.HandleFunc("GET /p/{id}", s.handlePost)
@@ -107,8 +117,8 @@ func (s *Server) staticHandler(static fs.FS) http.Handler {
 		switch {
 		case s.dev:
 			w.Header().Set("Cache-Control", "no-store")
-		case r.URL.Query().Has("v"):
-			// Pages ask for ?v=<content hash>, so this URL's content can never change.
+		case r.URL.Query().Has("v"), strings.HasPrefix(r.URL.Path, "/static/fonts/"):
+			// Pages ask for ?v=<content hash>, and fonts never change, so these can be kept for good.
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		default:
 			// Embedded files carry no modification time, so there is nothing to revalidate
@@ -126,7 +136,7 @@ func (s *Server) handleLoginPage(w http.ResponseWriter, r *http.Request) {
 		auth.Redirect(w, r, "/")
 		return
 	}
-	s.r.page(w, http.StatusOK, "login", loginData{base: base{"Sign in"}})
+	s.r.page(w, http.StatusOK, "login", loginData{base: base{Title: "Sign in"}})
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -140,7 +150,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if !s.auth.CheckCredentials(username, password) {
 		// Slows down guessing.
 		time.Sleep(s.loginFailDelay)
-		data := loginData{base: base{"Sign in"}, Error: "Wrong username or password", Username: username}
+		data := loginData{base: base{Title: "Sign in"}, Error: "Wrong username or password", Username: username}
 		if r.Header.Get("HX-Request") == "true" {
 			// htmx only swaps 2xx responses, so the re-rendered form goes out as 200.
 			s.r.fragment(w, http.StatusOK, "login", "login_form", data)
@@ -171,7 +181,7 @@ func (s *Server) errorPage(w http.ResponseWriter, r *http.Request, status int, h
 		writeJSON(w, status, map[string]string{"error": message})
 		return
 	}
-	s.r.page(w, status, "error", errorData{base: base{heading}, Heading: heading, Message: message})
+	s.r.page(w, status, "error", errorData{base: base{Title: heading, Nav: "other"}, Heading: heading, Message: message})
 }
 
 func (s *Server) notFound(w http.ResponseWriter, r *http.Request) {

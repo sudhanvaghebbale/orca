@@ -487,3 +487,60 @@ func TestSourceHashMarksImportedPhotos(t *testing.T) {
 		t.Errorf("%d posts, want 3 (failed create must roll back)", n)
 	}
 }
+
+func TestStatsAndTags(t *testing.T) {
+	ctx, d := context.Background(), testDB(t)
+
+	empty, err := GetStats(ctx, d)
+	if err != nil || empty != (Stats{}) {
+		t.Fatalf("empty stats: %+v, %v", empty, err)
+	}
+	if tags, err := Tags(ctx, d, 0); err != nil || len(tags) != 0 {
+		t.Fatalf("empty tags: %v, %v", tags, err)
+	}
+
+	mk := func(date string, tags []string, files ...string) {
+		var add []NewPhoto
+		for _, f := range files {
+			add = append(add, photo(f, ""))
+		}
+		if _, err := Create(ctx, d, Input{Caption: "x", Date: date, Tags: tags}, add); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mk("2025-03-01T10:00", []string{"beach"}, "old1", "old2")
+	mk("2026-06-01T10:00", []string{"beach", "trip"}, "mid")
+	mk("2026-07-01T10:00", []string{"beach"}) // newest, but has no photo
+	mk("2026-08-01T10:00", []string{"food"}, "new1", "new2")
+
+	s, err := GetStats(ctx, d)
+	if err != nil || s.Memories != 4 || s.Photos != 5 || s.Years != 2 || s.CoverFile != "new1" || s.CoverID == 0 {
+		t.Errorf("stats: %+v, %v", s, err)
+	}
+
+	tags, err := Tags(ctx, d, 0)
+	if err != nil || len(tags) != 3 {
+		t.Fatalf("tags: %v, %v", tags, err)
+	}
+	// Busiest first, ties by name.
+	if tags[0].Name != "beach" || tags[0].Count != 3 || tags[1].Name != "food" || tags[2].Name != "trip" {
+		t.Errorf("order: %+v", tags)
+	}
+	// A tag's cover is the newest photo among its memories: "beach" skips the newer photo-less memory.
+	if tags[0].CoverFile != "mid" || tags[1].CoverFile != "new1" || tags[2].CoverFile != "mid" {
+		t.Errorf("covers: %+v", tags)
+	}
+
+	if limited, _ := Tags(ctx, d, 2); len(limited) != 2 {
+		t.Errorf("limit ignored: %v", limited)
+	}
+
+	// A tag whose memories have no photos has no cover.
+	mk("2026-09-01T10:00", []string{"words", "words2"})
+	all, _ := Tags(ctx, d, 0)
+	for _, tc := range all {
+		if tc.Name == "words" && (tc.CoverID != 0 || tc.CoverFile != "") {
+			t.Errorf("photo-less tag has a cover: %+v", tc)
+		}
+	}
+}

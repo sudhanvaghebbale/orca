@@ -1,0 +1,16 @@
+{{define "main"}}
+<div class="layout">
+  <div class="col">
+    <div class="profile">
+      <span class="avatar xl">{{template "mark"}}</span>
+      <div class="stats">
+        <div><b>{{.Stats.Memories}}</b><span>{{if eq .Stats.Memories 1}}Memory{{else}}Memories{{end}}</span></div>
+        <div><b>{{.Stats.Photos}}</b><span>{{if eq .Stats.Photos 1}}Photo{{else}}Photos{{end}}</span></div>
+        <div><b>{{.Stats.Years}}</b><span>{{if eq .Stats.Years 1}}Year{{else}}Years{{end}}</span></div>
+      </div>
+    </div>
+    <p class="bio"><strong>{{.Username}}</strong><span>Your private memories. Only you can see them.</span></p>
+    <form class="logout" method="post" action="/logout"><button class="btn btn-quiet" type="submit">Log out</button></form>
+  </div>
+</div>
+{{end}}

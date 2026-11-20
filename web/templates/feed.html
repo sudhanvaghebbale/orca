@@ -1,43 +1,71 @@
-{{define "content"}}
-{{template "topbar" .}}
-<main class="feed">
-  <form class="filters" method="get" action="{{.Action}}">
-    <input type="search" name="q" value="{{.Query}}" placeholder="Search memories" aria-label="Search memories" enterkeyhint="search">
-    <select name="month" aria-label="Month">
-      <option value="">All months</option>
-      {{range .Months}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}
-    </select>
-    <button class="btn btn-quiet" type="submit">Search</button>
-  </form>
-  {{if .Tag}}<p class="active-tag">Tagged <strong>#{{.Tag}}</strong> · <a href="/">Show all</a></p>{{end}}
-  {{if .Items}}
-    {{template "feed_page" .}}
-  {{else if .Filtered}}
-    <p class="empty">No memories match. <a href="/">Show all</a></p>
-  {{else}}
-    <p class="empty">No memories yet. <a href="/new">Add your first one.</a></p>
-  {{end}}
-</main>
+{{define "main"}}
+<div class="layout has-rail">
+  <div class="col">
+    {{if .Chips}}
+      <div class="filterbar">
+        {{range .Chips}}<a class="chip-link" href="{{.Clear}}" aria-label="Remove filter {{.Label}}">{{.Label}}{{template "ic" "x"}}</a>{{end}}
+      </div>
+    {{end}}
+    {{if .Highlights}}
+      <nav class="hls" aria-label="Tags">
+        {{range .Highlights}}
+          <a class="hl" href="{{.URL}}"{{if .Active}} aria-current="page"{{end}}>
+            <span class="ring">{{if .PhotoID}}<img src="/photos/{{.PhotoID}}/thumb?v={{.File}}" alt="" loading="lazy">{{else}}<span class="glyph">{{template "ic" "hash"}}</span>{{end}}</span>
+            <span class="lbl">{{.Label}}</span>
+          </a>
+        {{end}}
+      </nav>
+    {{end}}
+    <div class="feed-list">
+      {{if .Items}}
+        {{template "feed_page" .}}
+      {{else if .Filtered}}
+        <div class="empty">
+          {{template "ic" "search"}}
+          <p>No memories match.</p>
+          <a href="/">Show everything</a>
+        </div>
+      {{else}}
+        <div class="empty">
+          {{template "ic" "image"}}
+          <p>No memories yet.</p>
+          <a href="/new">Add your first one</a>
+        </div>
+      {{end}}
+    </div>
+  </div>
+  {{template "rail" .Rail}}
+</div>
 {{end}}
 
 {{/* One page of posts. htmx swaps the "more" sentinel for the next page as it scrolls into view. */}}
 {{define "feed_page"}}
 {{range .Items}}
-  {{if .Heading}}<h2 class="month">{{.Heading}}</h2>{{end}}
-  <article class="card">
-    <a class="card-link" href="/p/{{.ID}}">
-      <p class="meta">{{.DateLabel}}{{if .Location}} · {{.Location}}{{end}}</p>
-    </a>
-    {{if .Thumbs}}
-      <a class="grid n{{len .Thumbs}}" href="/p/{{.ID}}">
-        {{range .Thumbs}}<img src="/photos/{{.ID}}/thumb?v={{.File}}" alt="" loading="lazy">{{end}}
-        {{if .More}}<span class="more-count">+{{.More}}</span>{{end}}
-      </a>
+  {{if .Heading}}<h2 class="month"><span>{{.Heading}}</span>{{if .MonthCount}}<small>{{.MonthCount}}</small>{{end}}</h2>{{end}}
+  {{$id := .ID}}
+  <article class="post">
+    <header class="post-head">
+      <span class="avatar">{{template "mark"}}</span>
+      <div class="who"><strong><a href="/p/{{.ID}}">{{if .Location}}{{.Location}}{{else}}{{.DateLabel}}{{end}}</a></strong></div>
+      <a class="icon-btn" href="/p/{{.ID}}" aria-label="Open memory">{{template "ic" "more"}}</a>
+    </header>
+    {{if .Photos}}
+      <div class="media">
+        <div class="carousel {{.Aspect}}">
+          {{range .Photos}}<div class="slide"><a href="/p/{{$id}}" tabindex="-1"><img src="/photos/{{.ID}}/thumb?v={{.File}}" alt="" loading="lazy" decoding="async"></a></div>{{end}}
+        </div>
+        {{if gt (len .Photos) 1}}<span class="count">1/{{len .Photos}}</span>{{end}}
+      </div>
     {{end}}
-    {{if .Caption}}
-      <a class="card-link" href="/p/{{.ID}}"><p class="caption">{{.Caption}}</p></a>
-    {{end}}
-    {{template "tags" .Tags}}
+    <div class="actions">
+      <div class="left">
+        <a class="icon-btn" href="/p/{{.ID}}/edit" aria-label="Edit">{{template "ic" "pencil"}}</a>
+      </div>
+      {{if gt (len .Photos) 1}}<div class="dots" aria-hidden="true">{{range $i, $p := .Photos}}<i{{if not $i}} class="on"{{end}}></i>{{end}}</div>{{else}}<span></span>{{end}}
+      <span></span>
+    </div>
+    {{if or .Caption .Tags}}<p class="caption">{{if .Caption}}<span class="text">{{.Caption}}</span>{{end}}{{template "tags" .Tags}}</p>{{end}}
+    <p class="stamp">{{.DateStamp}}</p>
   </article>
 {{end}}
 {{if .Next}}<div class="more" hx-get="{{.Next}}" hx-trigger="revealed" hx-swap="outerHTML">Loading…</div>{{end}}

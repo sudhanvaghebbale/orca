@@ -109,16 +109,45 @@
     xhr.send(data);
   });
 
-  // --- Lightbox ---
+  // --- Carousels: keep the dots and the "2/5" count in step with the swipe ---
+  document.querySelectorAll('.carousel').forEach((carousel) => {
+    const post = carousel.closest('.post, .memory');
+    if (!post) return;
+    const dots = [...post.querySelectorAll('.dots i')];
+    const count = post.querySelector('.count');
+    if (!dots.length && !count) return;
+    const total = carousel.children.length;
+    carousel.addEventListener('scroll', () => {
+      const i = Math.round(carousel.scrollLeft / carousel.clientWidth);
+      dots.forEach((dot, n) => dot.classList.toggle('on', n === i));
+      if (count) count.textContent = `${i + 1}/${total}`;
+    }, { passive: true });
+  });
+
+  // --- Back link: return to where you came from (a tag page, a search) when that was this site ---
+  document.addEventListener('click', (event) => {
+    const link = event.target.closest('a[data-back]');
+    if (!link || event.metaKey || event.ctrlKey || event.shiftKey) return;
+    try {
+      if (history.length > 1 && new URL(document.referrer).origin === location.origin) {
+        event.preventDefault();
+        history.back();
+      }
+    } catch { /* no referrer: follow the link */ }
+  });
+
+  // --- Photo viewer ---
   const dialog = document.getElementById('lightbox');
   if (dialog) {
     const links = [...document.querySelectorAll('a[data-lightbox]')];
     const img = dialog.querySelector('img');
+    const counter = dialog.querySelector('[data-lb-count]');
     let index = 0;
 
     const show = (i) => {
       index = (i + links.length) % links.length;
       img.src = links[index].href;
+      counter.textContent = `${index + 1} / ${links.length}`;
     };
 
     dialog.classList.toggle('single', links.length < 2);
@@ -129,7 +158,7 @@
     }));
 
     dialog.addEventListener('click', (e) => {
-      const action = e.target.dataset.lb;
+      const action = e.target.closest('[data-lb]')?.dataset.lb;
       if (action === 'prev') show(index - 1);
       else if (action === 'next') show(index + 1);
       else if (action === 'close' || e.target === dialog || e.target === img) dialog.close();
@@ -146,7 +175,7 @@
       if (startX === null) return;
       const dx = e.changedTouches[0].clientX - startX;
       startX = null;
-      if (Math.abs(dx) > 50) show(index + (dx < 0 ? 1 : -1));
+      if (Math.abs(dx) > 50 && links.length > 1) show(index + (dx < 0 ? 1 : -1));
     });
   }
 

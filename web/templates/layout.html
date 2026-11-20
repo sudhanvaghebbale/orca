@@ -6,7 +6,7 @@
   <title>{{if .Title}}{{.Title}} · {{end}}Orca</title>
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#111214" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#0b0e12" media="(prefers-color-scheme: dark)">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Orca">
@@ -17,26 +17,107 @@
   <link rel="icon" href="/static/icons/icon-192.png" type="image/png">
   <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
   <link rel="manifest" href="/static/manifest.webmanifest">
+  <link rel="preload" href="/static/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="{{asset "/static/styles.css"}}">
   <script src="{{asset "/static/htmx.min.js"}}" defer></script>
   <script src="{{asset "/static/app.js"}}" defer></script>
+  {{block "head" .}}{{end}}
 </head>
-<body>
-{{template "content" .}}
+<body{{if .Nav}} class="app"{{end}}>
+{{template "icons"}}
+{{if .Nav}}
+<div class="shell">
+  <aside class="side" aria-label="Main">
+    <a class="wordmark" href="/">Orca</a>
+    <a class="nav" href="/"{{if eq .Nav "home"}} aria-current="page"{{end}}>{{template "ic" "home"}}Home</a>
+    <a class="nav" href="/search"{{if eq .Nav "search"}} aria-current="page"{{end}}>{{template "ic" "search"}}Search</a>
+    <a class="nav" href="/new"{{if eq .Nav "new"}} aria-current="page"{{end}}>{{template "ic" "plus-square"}}New memory</a>
+    <a class="nav nav-end" href="/account"{{if eq .Nav "account"}} aria-current="page"{{end}}><span class="avatar xs">{{template "mark"}}</span>Account</a>
+  </aside>
+  <div class="main">
+    <header class="topbar">
+      {{if .Back}}
+        <a class="icon-btn" href="{{.Back}}" data-back aria-label="Back">{{template "ic" "left"}}</a>
+        <span class="topbar-title">{{.Title}}</span>
+        <span class="topbar-gap"></span>
+      {{else}}
+        <a class="wordmark" href="/">Orca</a>
+        <a class="icon-btn" href="/new" aria-label="New memory">{{template "ic" "plus-square"}}</a>
+      {{end}}
+    </header>
+    {{template "main" .}}
+  </div>
+</div>
+<nav class="tabbar" aria-label="Main">
+  <a class="tab" href="/"{{if eq .Nav "home"}} aria-current="page"{{end}} aria-label="Home">{{template "ic" "home"}}</a>
+  <a class="tab" href="/search"{{if eq .Nav "search"}} aria-current="page"{{end}} aria-label="Search">{{template "ic" "search"}}</a>
+  <a class="tab" href="/new"{{if eq .Nav "new"}} aria-current="page"{{end}} aria-label="New memory">{{template "ic" "plus-square"}}</a>
+  <a class="tab" href="/account"{{if eq .Nav "account"}} aria-current="page"{{end}} aria-label="Account"><span class="avatar xs">{{template "mark"}}</span></a>
+</nav>
+{{else}}
+{{template "main" .}}
+{{end}}
 </body>
 </html>
 {{end}}
 
-{{define "topbar"}}
-<header class="bar">
-  <a class="brand" href="/">Orca</a>
-  <nav>
-    <a class="btn" href="/new">New</a>
-    <form method="post" action="/logout">
-      <button class="btn btn-quiet" type="submit">Log out</button>
-    </form>
-  </nav>
-</header>
+{{/* ic renders an icon from the sprite below: {{template "ic" "home"}} */}}
+{{define "ic"}}<svg class="ic i-{{.}}" aria-hidden="true"><use href="#i-{{.}}"/></svg>{{end}}
+
+{{define "mark"}}<svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="9" fill="none" stroke="currentColor" stroke-width="3.6"/><circle cx="16" cy="16" r="2.8" fill="currentColor"/></svg>{{end}}
+
+{{define "icons"}}
+<svg width="0" height="0" class="sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11.5 12 4l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 5 5"/></symbol>
+  <symbol id="i-plus-square" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="5"/><path d="M12 8v8M8 12h8"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.6"/><rect x="14" y="3" width="7" height="7" rx="1.6"/><rect x="3" y="14" width="7" height="7" rx="1.6"/><rect x="14" y="14" width="7" height="7" rx="1.6"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20s-7-4.4-9-9a5 5 0 0 1 9-3 5 5 0 0 1 9 3c-2 4.6-9 9-9 9z"/></symbol>
+  <symbol id="i-pencil" viewBox="0 0 24 24"><path d="m4 20 1-4L16.5 4.5a2 2 0 0 1 3 3L8 19z"/><path d="m14 7 3 3"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11m-4-4 4 4 4-4M5 20h14"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0C18.5 15.4 12 21 12 21z"/><circle cx="12" cy="10" r="2.3"/></symbol>
+  <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></symbol>
+  <symbol id="i-hash" viewBox="0 0 24 24"><path d="M9 4 7 20M17 4l-2 16M4 9h16M3.5 15h16"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><rect x="8" y="3" width="13" height="13" rx="3"/><path d="M16 20H7a3 3 0 0 1-3-3V8"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2.2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="m4 18 5-5 4 4 3-3 4 4"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></symbol>
+</svg>
 {{end}}
 
-{{define "tags"}}{{if .}}<ul class="tags">{{range .}}<li><a href="/tag/{{.}}">#{{.}}</a></li>{{end}}</ul>{{end}}{{end}}
+{{/* A post's tags as links; used under captions on every page. */}}
+{{define "tags"}}{{range .}} <a class="tag" href="/tag/{{.}}">#{{.}}</a>{{end}}{{end}}
+
+{{/* Month and tag lists shared by the right-hand column on desktop and the Search page on phones. */}}
+{{define "browse"}}
+  {{if .Months}}
+    <div>
+      <h3>Browse by month</h3>
+      <div class="monthlist">{{range .Months}}<a href="{{.URL}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}}<small>{{.Count}}</small></a>{{end}}</div>
+    </div>
+  {{end}}
+  {{if .Tags}}
+    <div>
+      <h3>Tags</h3>
+      <div class="tagcloud">{{range .Tags}}<a href="/tag/{{.Name}}">#{{.Name}}</a>{{end}}</div>
+    </div>
+  {{end}}
+{{end}}
+
+{{define "rail"}}
+<aside class="rail" aria-label="Browse">
+  <div class="mini">
+    <span class="avatar xl">{{template "mark"}}</span>
+    <div><strong>Memories</strong><span>{{.Stats.Memories}} {{if eq .Stats.Memories 1}}memory{{else}}memories{{end}} · {{.Stats.Photos}} {{if eq .Stats.Photos 1}}photo{{else}}photos{{end}}</span></div>
+  </div>
+  {{template "browse" .}}
+  <p class="fineprint">Only you can see this.</p>
+</aside>
+{{end}}

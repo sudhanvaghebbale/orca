@@ -140,7 +140,7 @@ func TestErrorPages(t *testing.T) {
 		rec := do(e.h, "GET", path, nil, withCookie(c))
 		body := rec.Body.String()
 		if rec.Code != 404 || !strings.Contains(body, "Page not found") || !strings.Contains(body, "Back to your memories") ||
-			!strings.Contains(body, `action="/logout"`) {
+			!strings.Contains(body, `class="tabbar"`) {
 			t.Errorf("GET %s: code=%d body=%q", path, rec.Code, body)
 		}
 	}
@@ -165,7 +165,7 @@ func TestErrorPages(t *testing.T) {
 func TestPhotoURLsDifferEvenWhenIDsAreReused(t *testing.T) {
 	e := newTestEnv(t, false, nil)
 	c := loginCookie(t, e.h)
-	thumb := regexp.MustCompile(`/photos/(\d+)/thumb\?v=([0-9a-f]+)`)
+	thumb := regexp.MustCompile(`<img src="/photos/(\d+)/(?:thumb|full)\?v=([0-9a-f]+)`)
 
 	first := e.upload(t, c, "/new", url.Values{"caption": {"one"}}, []filePart{photoPart(t, "a.jpg", 60, 60)}).Header().Get("Location")
 	a := thumb.FindStringSubmatch(do(e.h, "GET", first, nil, withCookie(c)).Body.String())

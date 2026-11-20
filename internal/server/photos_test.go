@@ -69,7 +69,7 @@ func photoPart(t *testing.T, name string, w, h int) filePart {
 	return filePart{"photo", name, phototest.JPEG(t, w, h)}
 }
 
-var photoIDRe = regexp.MustCompile(`/photos/(\d+)/thumb`)
+var photoIDRe = regexp.MustCompile(`<img src="/photos/(\d+)/(?:thumb|full)\?v=`)
 
 func photoIDs(html string) []string {
 	var ids []string
@@ -304,7 +304,7 @@ func TestEditAddsAndRemovesPhotos(t *testing.T) {
 	}
 }
 
-func TestFeedCardPreviewsFourPhotos(t *testing.T) {
+func TestFeedCardIsASwipeableCarousel(t *testing.T) {
 	e := newTestEnv(t, false, nil)
 	c := loginCookie(t, e.h)
 	var files []filePart
@@ -312,12 +312,40 @@ func TestFeedCardPreviewsFourPhotos(t *testing.T) {
 		files = append(files, photoPart(t, fmt.Sprintf("p%d.jpg", i), 40, 40))
 	}
 	e.upload(t, c, "/new", url.Values{"caption": {"six"}}, files)
+	e.upload(t, c, "/new", url.Values{"caption": {"one"}, "date": {"2020-01-01T00:00"}}, []filePart{photoPart(t, "wide.jpg", 160, 90)})
 
 	feed := do(e.h, "GET", "/", nil, withCookie(c)).Body.String()
-	if n := len(photoIDs(feed)); n != 4 || !strings.Contains(feed, "+2") {
-		t.Errorf("feed shows %d thumbs, want 4 with +2", n)
+	// Every photo is a slide, with a count and one dot each.
+	if n := strings.Count(feed, `class="slide"`); n != 7 {
+		t.Errorf("%d slides, want 7", n)
 	}
-	if !strings.Contains(feed, `class="grid n4"`) {
-		t.Error("grid class missing")
+	if !strings.Contains(feed, `<span class="count">1/6</span>`) || strings.Count(feed, "<i") < 6 {
+		t.Error("count or dots missing")
+	}
+	// The frame follows the first photo: square for the first post, 16:9 for the wide one.
+	if !strings.Contains(feed, `class="carousel r-11"`) || !strings.Contains(feed, `class="carousel r-169"`) {
+		t.Error("aspect classes wrong")
+	}
+	// A single photo gets no count or dots.
+	if strings.Count(feed, `class="count"`) != 1 {
+		t.Error("single-photo post shows a count")
+	}
+}
+
+func TestMemoryPageHasViewerAndBackLink(t *testing.T) {
+	e := newTestEnv(t, false, nil)
+	c := loginCookie(t, e.h)
+	loc := e.upload(t, c, "/new", url.Values{"caption": {"Sunset"}, "tags": {"beach"}}, []filePart{photoPart(t, "a.jpg", 50, 50), photoPart(t, "b.jpg", 50, 50)}).Header().Get("Location")
+
+	body := do(e.h, "GET", loc, nil, withCookie(c)).Body.String()
+	for _, want := range []string{`data-back`, `<span class="topbar-title">Memory</span>`, `<dialog id="lightbox" class="viewer"`, `data-lb-count`,
+		`data-lb="prev"`, `data-lb="next"`, `<p class="v-cap">Sunset <a class="tag" href="/tag/beach">#beach</a></p>`, `data-lightbox`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("memory page lacks %q", want)
+		}
+	}
+	// Photos on this page load at display size; the feed uses thumbnails.
+	if !strings.Contains(body, `<img src="/photos/1/full?v=`) {
+		t.Error("memory page does not use the display-size photo")
 	}
 }
