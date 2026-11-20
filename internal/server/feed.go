@@ -194,26 +194,36 @@ func (s *Server) handleTag(w http.ResponseWriter, r *http.Request) {
 
 // renderFeed serves the feed, optionally narrowed by a tag (from the path) and by ?q= and ?month=.
 // htmx follow-up requests (?after=) get just the next page of posts.
-func (s *Server) renderFeed(w http.ResponseWriter, r *http.Request, tag string) {
+// feedParams reads the filters (?q=, ?month=) and the paging cursor (?after=) from a request. On a
+// malformed value it answers 400 and reports false. prevMonth is the month of the post just before
+// the page the cursor points to, so a month heading isn't repeated across pages.
+func feedParams(w http.ResponseWriter, r *http.Request, tag string) (f posts.Filter, after *posts.Cursor, prevMonth string, ok bool) {
 	q := r.URL.Query()
-	f := posts.Filter{Query: strings.TrimSpace(q.Get("q")), Tag: tag}
+	f = posts.Filter{Query: strings.TrimSpace(q.Get("q")), Tag: tag}
 	if m := q.Get("month"); m != "" {
 		if !posts.ValidMonth(m) {
 			http.Error(w, "Bad request", http.StatusBadRequest)
-			return
+			return f, nil, "", false
 		}
 		f.Month = m
 	}
-
-	var after *posts.Cursor
-	prevMonth := ""
 	if v := q.Get("after"); v != "" {
-		c, ok := posts.ParseCursor(v)
-		if !ok {
+		c, valid := posts.ParseCursor(v)
+		if !valid {
 			http.Error(w, "Bad request", http.StatusBadRequest)
-			return
+			return f, nil, "", false
 		}
 		after, prevMonth = &c, c.Date[:7]
+	}
+	return f, after, prevMonth, true
+}
+
+// renderFeed serves the feed, optionally narrowed by a tag (from the path) and by ?q= and ?month=.
+// htmx follow-up requests (?after=) get just the next page of posts.
+func (s *Server) renderFeed(w http.ResponseWriter, r *http.Request, tag string) {
+	f, after, prevMonth, ok := feedParams(w, r, tag)
+	if !ok {
+		return
 	}
 
 	ctx := r.Context()

@@ -150,6 +150,12 @@
     xhr.send(data);
   });
 
+  // --- Pickers that apply as soon as they change (the archive's month list) ---
+  document.addEventListener('change', (event) => {
+    const select = event.target;
+    if (select instanceof HTMLSelectElement && select.hasAttribute('data-autosubmit') && select.form) select.form.requestSubmit();
+  });
+
   // --- Carousels: keep the dots and the "2/5" count in step with the swipe ---
   document.querySelectorAll('.carousel').forEach((carousel) => {
     const post = carousel.closest('.post, .memory');

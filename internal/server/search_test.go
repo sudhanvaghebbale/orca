@@ -164,15 +164,19 @@ func TestAppShellAndTabs(t *testing.T) {
 	h := newTestServer(t, false)
 	c := loginCookie(t, h)
 
-	for path, active := range map[string]string{"/": "/", "/search": "/search", "/new": "/new", "/account": "/account", "/tag/x": "/"} {
+	for path, active := range map[string]string{"/": "/", "/search": "/search", "/new": "/new", "/archive": "/archive", "/account": "/account", "/tag/x": "/"} {
 		_, body := get(t, h, c, path)
 		for _, want := range []string{`class="tabbar"`, `class="side"`, `<a class="wordmark" href="/">Orca</a>`} {
 			if !strings.Contains(body, want) {
 				t.Errorf("%s lacks %q", path, want)
 			}
 		}
-		if n := strings.Count(body, `aria-current="page"`); n != 2 { // once in the tab bar, once in the side column
-			t.Errorf("%s marks %d items active, want 2", path, n)
+		want := 2 // once in the tab bar, once in the side column
+		if path == "/archive" {
+			want = 3 // and the Grid/Feed switch
+		}
+		if n := strings.Count(body, `aria-current="page"`); n != want {
+			t.Errorf("%s marks %d items active, want %d", path, n, want)
 		}
 		if !strings.Contains(body, `<a class="tab" href="`+active+`" aria-current="page"`) {
 			t.Errorf("%s: tab %s not active", path, active)

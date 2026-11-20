@@ -6,16 +6,7 @@
         {{range .Chips}}<a class="chip-link" href="{{.Clear}}" aria-label="Remove filter {{.Label}}">{{.Label}}{{template "ic" "x"}}</a>{{end}}
       </div>
     {{end}}
-    {{if .Highlights}}
-      <nav class="hls" aria-label="Tags">
-        {{range .Highlights}}
-          <a class="hl" href="{{.URL}}"{{if .Active}} aria-current="page"{{end}}>
-            <span class="ring">{{if .PhotoID}}<img src="/photos/{{.PhotoID}}/thumb?v={{.File}}" alt="" loading="lazy">{{else}}<span class="glyph">{{template "ic" "hash"}}</span>{{end}}</span>
-            <span class="lbl">{{.Label}}</span>
-          </a>
-        {{end}}
-      </nav>
-    {{end}}
+    {{template "highlights" .Highlights}}
     <div class="feed-list">
       {{if .Items}}
         {{template "feed_page" .}}

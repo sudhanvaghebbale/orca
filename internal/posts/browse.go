@@ -10,7 +10,8 @@ import (
 type Stats struct {
 	Memories int
 	Photos   int
-	Years    int // calendar years that have at least one memory
+	Years    int    // calendar years that have at least one memory
+	Since    string // date of the oldest memory, "" when there are none
 	// The newest photo, used as the cover of the "All" circle. CoverID is 0 when there are no photos.
 	CoverID   int64
 	CoverFile string
@@ -21,7 +22,8 @@ func GetStats(ctx context.Context, db *sql.DB) (Stats, error) {
 	err := db.QueryRowContext(ctx, `SELECT
 		(SELECT COUNT(*) FROM posts),
 		(SELECT COUNT(*) FROM photos),
-		(SELECT COUNT(DISTINCT substr(date, 1, 4)) FROM posts)`).Scan(&s.Memories, &s.Photos, &s.Years)
+		(SELECT COUNT(DISTINCT substr(date, 1, 4)) FROM posts),
+		(SELECT COALESCE(MIN(date), '') FROM posts)`).Scan(&s.Memories, &s.Photos, &s.Years, &s.Since)
 	if err != nil {
 		return s, err
 	}

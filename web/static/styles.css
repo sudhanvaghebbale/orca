@@ -422,3 +422,34 @@ button.row { width: 100%; appearance: none; background: none; border-width: 1px 
 .signin .error { margin: 0; font-size: 14px; }
 .fine { margin: 18px 0 0; display: flex; justify-content: center; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
 .fine .ic { width: 14px; height: 14px; }
+
+/* ---------- archive ---------- */
+
+.layout.wide { grid-template-columns: minmax(0, 935px); }
+.finder { display: flex; gap: 8px; padding: 0 16px 14px; }
+.searchbar.compact { flex: 1; min-width: 0; height: 38px; margin: 0; border-radius: 10px; font-size: 14px; }
+.searchbar.compact input { font-size: 14px; }
+.monthpick { position: relative; display: flex; align-items: center; flex: none; }
+.monthpick select {
+  appearance: none; height: 38px; max-width: 11.5rem; padding: 0 30px 0 12px; border: 0; border-radius: 10px;
+  background: var(--bg-subtle); color: var(--fg); font: 500 13px var(--font-ui); cursor: pointer;
+}
+.monthpick .ic { position: absolute; right: 10px; width: 16px; height: 16px; color: var(--muted); pointer-events: none; }
+
+.viewtabs { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--line); }
+.viewtabs a { display: grid; place-items: center; height: 46px; margin-top: -1px; border-top: 1.5px solid transparent; color: var(--muted); }
+.viewtabs a[aria-current="page"] { color: var(--fg); border-top-color: var(--fg); }
+
+.grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; }
+.gmonth { grid-column: 1 / -1; display: flex; align-items: baseline; justify-content: space-between; padding: 18px 16px 8px; }
+.gmonth span { font: 400 23px/1.1 var(--font-display); }
+.gmonth small { font-size: 12px; font-weight: 400; color: var(--muted); }
+.grid3 > .more, .grid3 > .wide-empty { grid-column: 1 / -1; }
+.tile { position: relative; display: block; aspect-ratio: 1; overflow: hidden; background: var(--bg-subtle); color: inherit; text-decoration: none; }
+.tile img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.tile .ic { position: absolute; top: 7px; right: 7px; width: 18px; height: 18px; color: #fff; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.55)); }
+.note-tile {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; line-clamp: 5; height: 100%; padding: 12px; overflow: hidden;
+  align-content: center; font-size: 13px; line-height: 1.35; color: var(--muted); text-align: center; overflow-wrap: anywhere;
+}
+@media (min-width: 900px) { .grid3 { gap: 4px; } .gmonth { padding-left: 0; padding-right: 0; } .finder { padding-left: 0; padding-right: 0; } }

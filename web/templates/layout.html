@@ -32,6 +32,7 @@
     <a class="nav" href="/"{{if eq .Nav "home"}} aria-current="page"{{end}}>{{template "ic" "home"}}Home</a>
     <a class="nav" href="/search"{{if eq .Nav "search"}} aria-current="page"{{end}}>{{template "ic" "search"}}Search</a>
     <a class="nav" href="/new"{{if eq .Nav "new"}} aria-current="page"{{end}}>{{template "ic" "plus-square"}}New memory</a>
+    <a class="nav" href="/archive"{{if eq .Nav "archive"}} aria-current="page"{{end}}>{{template "ic" "grid"}}Archive</a>
     <a class="nav nav-end" href="/account"{{if eq .Nav "account"}} aria-current="page"{{end}}><span class="avatar xs">{{template "mark"}}</span>Account</a>
   </aside>
   <div class="main">
@@ -52,6 +53,7 @@
   <a class="tab" href="/"{{if eq .Nav "home"}} aria-current="page"{{end}} aria-label="Home">{{template "ic" "home"}}</a>
   <a class="tab" href="/search"{{if eq .Nav "search"}} aria-current="page"{{end}} aria-label="Search">{{template "ic" "search"}}</a>
   <a class="tab" href="/new"{{if eq .Nav "new"}} aria-current="page"{{end}} aria-label="New memory">{{template "ic" "plus-square"}}</a>
+  <a class="tab" href="/archive"{{if eq .Nav "archive"}} aria-current="page"{{end}} aria-label="Archive">{{template "ic" "grid"}}</a>
   <a class="tab" href="/account"{{if eq .Nav "account"}} aria-current="page"{{end}} aria-label="Account"><span class="avatar xs">{{template "mark"}}</span></a>
 </nav>
 {{else}}
@@ -94,6 +96,20 @@
 
 {{/* A post's tags as links; used under captions on every page. */}}
 {{define "tags"}}{{range .}} <a class="tag" href="/tag/{{.}}">#{{.}}</a>{{end}}{{end}}
+
+{{/* The row of circles at the top of the feed and the archive: "All" and the busiest tags. */}}
+{{define "highlights"}}
+{{if .}}
+  <nav class="hls" aria-label="Tags">
+    {{range .}}
+      <a class="hl" href="{{.URL}}"{{if .Active}} aria-current="page"{{end}}>
+        <span class="ring">{{if .PhotoID}}<img src="/photos/{{.PhotoID}}/thumb?v={{.File}}" alt="" loading="lazy">{{else}}<span class="glyph">{{template "ic" "hash"}}</span>{{end}}</span>
+        <span class="lbl">{{.Label}}</span>
+      </a>
+    {{end}}
+  </nav>
+{{end}}
+{{end}}
 
 {{/* Month and tag lists shared by the right-hand column on desktop and the Search page on phones. */}}
 {{define "browse"}}

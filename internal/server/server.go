@@ -39,7 +39,7 @@ func init() {
 // base is embedded in every page's template data; layout.html reads all three fields.
 type base struct {
 	Title string
-	// Nav names the active tab ("home", "search", "new", "account"), or "other" for pages with no
+	// Nav names the active tab ("home", "search", "new", "archive", "account"), or "other" for pages with no
 	// tab of their own. An empty Nav means no app chrome at all (the sign-in page).
 	Nav string
 	// Back, when set, replaces the wordmark in the phone top bar with a back link to this URL.
@@ -63,7 +63,7 @@ func New(cfg *config.Config, db *sql.DB, store *photos.Store, am *auth.Manager, 
 		}
 		version = v
 	}
-	r, err := newRenderer(assets, dev, version, "login", "feed", "post", "post_form", "error", "search", "account")
+	r, err := newRenderer(assets, dev, version, "login", "feed", "post", "post_form", "error", "search", "account", "archive")
 	if err != nil {
 		return nil, err
 	}
@@ -84,6 +84,7 @@ func (s *Server) Handler() (http.Handler, error) {
 	protected.HandleFunc("GET /{$}", s.handleFeed)
 	protected.HandleFunc("GET /tag/{name}", s.handleTag)
 	protected.HandleFunc("GET /search", s.handleSearch)
+	protected.HandleFunc("GET /archive", s.handleArchive)
 	protected.HandleFunc("GET /account", s.handleAccount)
 	protected.HandleFunc("GET /new", s.handleNewForm)
 	protected.HandleFunc("POST /new", s.handleCreate)
