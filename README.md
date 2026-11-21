@@ -42,7 +42,30 @@ served from the binary (SIL Open Font License; see `web/static/fonts/LICENSE.txt
 Orca is one process plus a data directory (`photos.db` and `uploads/`). Put it behind HTTPS and set
 `COOKIE_SECURE=true`; the session cookie and the service worker both need it.
 
-### Docker
+### Docker Compose
+
+```sh
+cp .env.example .env     # set APP_PASSWORD and SESSION_SECRET (openssl rand -base64 32)
+docker compose up -d --build
+```
+
+Orca is at <http://localhost:3000>, and reachable from other devices on your network. Your memories
+live in the `orca-data` volume, so they survive rebuilds and restarts. To keep it private to this
+machine (behind an HTTPS proxy, say), add `ORCA_BIND=127.0.0.1` to `.env`; `ORCA_PORT` changes the port.
+
+The container runs as an unprivileged user with a read-only filesystem and no extra capabilities.
+Import a folder of photos with the `import` service, which isn't part of the normal stack:
+
+```sh
+PHOTOS_DIR=~/Pictures/2019 docker compose run --rm import -dry-run /in
+PHOTOS_DIR=~/Pictures/2019 docker compose run --rm import -tags "trip, 2019" /in
+```
+
+Back up with `docker run --rm -v orca_orca-data:/data -v "$PWD":/out alpine tar czf /out/orca-backup.tgz -C /data .`
+after stopping Orca (`docker compose stop`), so the database is consistent. To update: `git pull`, then
+`docker compose up -d --build`.
+
+### Docker (without Compose)
 
 ```sh
 docker build -t orca .

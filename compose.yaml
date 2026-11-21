@@ -1,0 +1,56 @@
+# Run Orca with Docker Compose:
+#
+#   cp .env.example .env     # then set APP_PASSWORD and SESSION_SECRET (openssl rand -base64 32)
+#   docker compose up -d --build
+#
+# Orca is then at http://localhost:3000. Your memories live in the "orca-data" volume, so they
+# survive rebuilds and restarts. Settings come from .env; see .env.example for what each one does.
+
+name: orca
+
+services:
+  orca:
+    build: .
+    image: orca
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      # Inside the container, data always lives in the volume below, whatever .env says.
+      DB_PATH: /data/photos.db
+      UPLOADS_DIR: /data/uploads
+      PORT: "3000"
+    ports:
+      # Reachable from other devices on your network by default. Behind an HTTPS reverse proxy,
+      # set ORCA_BIND=127.0.0.1 in .env so only the proxy can reach it (and COOKIE_SECURE=true).
+      - "${ORCA_BIND:-0.0.0.0}:${ORCA_PORT:-3000}:3000"
+    volumes:
+      - orca-data:/data
+    # Nothing here needs more than the volume and a scratch folder for large uploads.
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 15s
+
+  # Imports a folder of photos. Not started with the app; run it when you need it:
+  #
+  #   PHOTOS_DIR=~/Pictures/2019 docker compose run --rm import -dry-run /in
+  #   PHOTOS_DIR=~/Pictures/2019 docker compose run --rm import -tags "trip, 2019" /in
+  import:
+    profiles: ["tools"]
+    build: .
+    image: orca
+    entrypoint: ["/orca-import"]
+    env_file: .env
+    environment:
+      DB_PATH: /data/photos.db
+      UPLOADS_DIR: /data/uploads
+    volumes:
+      - orca-data:/data
+      - ${PHOTOS_DIR:-./import}:/in:ro
+
+volumes:
+  orca-data:
