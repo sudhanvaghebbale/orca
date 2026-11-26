@@ -221,7 +221,6 @@ func Update(ctx context.Context, db *sql.DB, id int64, in Input, removeIDs []int
 	return removed, tx.Commit()
 }
 
-// Delete removes a post and returns the file base names of its photos for the caller to delete.
 // SetFavorite marks or unmarks a memory as a favourite. It leaves the memory's other details alone.
 func SetFavorite(ctx context.Context, db *sql.DB, id int64, on bool) error {
 	res, err := db.ExecContext(ctx, `UPDATE posts SET favorite = ? WHERE id = ?`, on, id)
@@ -234,6 +233,7 @@ func SetFavorite(ctx context.Context, db *sql.DB, id int64, on bool) error {
 	return nil
 }
 
+// Delete removes a post and returns the file base names of its photos for the caller to delete.
 func Delete(ctx context.Context, db *sql.DB, id int64) (files []string, err error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -440,13 +440,9 @@ func ParseCursor(s string) (Cursor, bool) {
 	return Cursor{Date: date, ID: id}, true
 }
 
-// Filter narrows a listing. Every field is optional and they combine with AND.
+// Filter narrows a listing.
 type Filter struct {
 	Query string // free text over caption, location and tags; each word matches as a prefix
-	Tag   string // exact tag name
-	Month string // "2026-11"
-	// Favorites keeps only memories marked as favourites.
-	Favorites bool
 }
 
 const maxQueryWords = 10
@@ -466,32 +462,10 @@ func matchQuery(q string) string {
 	return strings.Join(words, " ")
 }
 
-// ValidMonth reports whether s looks like "2026-11".
-func ValidMonth(s string) bool {
-	_, err := time.Parse("2006-01", s)
-	return err == nil && len(s) == 7
-}
-
 func (f Filter) where() (conds []string, args []any) {
 	if m := matchQuery(f.Query); m != "" {
 		conds = append(conds, `p.id IN (SELECT rowid FROM posts_fts WHERE posts_fts MATCH ?)`)
 		args = append(args, m)
-	}
-	if f.Tag != "" {
-		conds = append(conds, `p.id IN (SELECT pt.post_id FROM post_tags pt JOIN tags t ON t.id = pt.tag_id WHERE t.name = ?)`)
-		args = append(args, f.Tag)
-	}
-	if f.Favorites {
-		conds = append(conds, `p.favorite = 1`)
-	}
-	if f.Month != "" {
-		if t, err := time.Parse("2006-01", f.Month); err == nil {
-			// Dates are "2026-11-17T14:03", so a month is a plain string range.
-			conds = append(conds, `p.date >= ? AND p.date < ?`)
-			args = append(args, f.Month, t.AddDate(0, 1, 0).Format("2006-01"))
-		} else {
-			conds = append(conds, `0`) // an invalid month matches nothing rather than everything
-		}
 	}
 	return conds, args
 }
@@ -545,10 +519,8 @@ type MonthCount struct {
 	Count int
 }
 
-// Months lists the months that have posts matching f's query and tag, newest first, for the
-// month picker. f.Month is ignored: the picker shows the choices, not just the current one.
+// Months counts the posts matching f in each month, newest first.
 func Months(ctx context.Context, db *sql.DB, f Filter) ([]MonthCount, error) {
-	f.Month = ""
 	conds, args := f.where()
 	rows, err := db.QueryContext(ctx, `SELECT substr(p.date, 1, 7) AS month, COUNT(*) FROM posts p`+whereSQL(conds)+
 		` GROUP BY month ORDER BY month DESC`, args...)

@@ -5,11 +5,14 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
 	"mime"
+	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,23 +32,36 @@ type Server struct {
 	dev    bool
 
 	loginFailDelay time.Duration
+	limiter        *auth.Limiter
+	// ingest bounds how many photos are decoded at once. Decoding a large image takes hundreds of
+	// megabytes, so unlimited parallel uploads could exhaust memory.
+	ingest chan struct{}
 }
+
+const (
+	// Sign-in lockout: this many wrong passwords from one client, or from all clients together,
+	// within the window blocks further attempts until the oldest one ages out.
+	loginFailuresPerClient = 8
+	loginFailuresOverall   = 100
+	loginFailureWindow     = 15 * time.Minute
+
+	maxConcurrentIngests = 2
+)
 
 func init() {
 	// Go's table has no entry for .webmanifest, so the manifest would be served as text/plain.
 	mime.AddExtensionType(".webmanifest", "application/manifest+json")
 }
 
-// base is embedded in every page's template data; layout.html reads all three fields.
+// base is embedded in every page's template data; layout.html reads all of its fields.
 type base struct {
 	Title string
-	// Nav names the active tab ("home", "search", "new", "archive", "account"), or "other" for pages with no
-	// tab of their own. An empty Nav means no app chrome at all (the sign-in page).
-	Nav string
-	// Back, when set, replaces the wordmark in the phone top bar with a back link to this URL.
-	Back string
-	// Sheet marks a full-screen form: on phones the top bar and tab bar give way to the form's own header.
-	Sheet bool
+	// App turns on the page chrome: the header with the search box and the view switch. The sign-in
+	// page has none.
+	App bool
+	// Query and Grid are the current search and view, so the header can show and keep them.
+	Query string
+	Grid  bool
 }
 
 type loginData struct {
@@ -63,11 +79,14 @@ func New(cfg *config.Config, db *sql.DB, store *photos.Store, am *auth.Manager, 
 		}
 		version = v
 	}
-	r, err := newRenderer(assets, dev, version, "login", "feed", "post", "post_form", "error", "search", "account", "archive")
+	r, err := newRenderer(assets, dev, version, "login", "feed", "post", "post_form", "error")
 	if err != nil {
 		return nil, err
 	}
-	return &Server{cfg: cfg, db: db, store: store, auth: am, r: r, assets: assets, dev: dev, loginFailDelay: 500 * time.Millisecond}, nil
+	return &Server{cfg: cfg, db: db, store: store, auth: am, r: r, assets: assets, dev: dev, loginFailDelay: 500 * time.Millisecond,
+		limiter: auth.NewLimiter(loginFailuresPerClient, loginFailuresOverall, loginFailureWindow),
+		ingest:  make(chan struct{}, maxConcurrentIngests),
+	}, nil
 }
 
 // Handler returns the full middleware stack and routes.
@@ -82,10 +101,6 @@ func (s *Server) Handler() (http.Handler, error) {
 
 	protected := http.NewServeMux()
 	protected.HandleFunc("GET /{$}", s.handleFeed)
-	protected.HandleFunc("GET /tag/{name}", s.handleTag)
-	protected.HandleFunc("GET /search", s.handleSearch)
-	protected.HandleFunc("GET /archive", s.handleArchive)
-	protected.HandleFunc("GET /account", s.handleAccount)
 	protected.HandleFunc("GET /new", s.handleNewForm)
 	protected.HandleFunc("POST /new", s.handleCreate)
 	protected.HandleFunc("GET /p/{id}", s.handlePost)
@@ -112,12 +127,17 @@ func (s *Server) Handler() (http.Handler, error) {
 	// Requests without those headers, like curl, pass through.
 	csrf := http.NewCrossOriginProtection()
 
-	return logRequests(securityHeaders(csrf.Handler(mux))), nil
+	return logRequests(securityHeaders(s.cfg.CookieSecure, csrf.Handler(mux))), nil
 }
 
 func (s *Server) staticHandler(static fs.FS) http.Handler {
 	fileServer := http.StripPrefix("/static/", http.FileServerFS(static))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Only files are served; a directory URL would otherwise list its contents.
+		if strings.HasSuffix(r.URL.Path, "/") {
+			http.NotFound(w, r)
+			return
+		}
 		switch {
 		case s.dev:
 			w.Header().Set("Cache-Control", "no-store")
@@ -150,22 +170,63 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	username, password := r.PostFormValue("username"), r.PostFormValue("password")
+	client := s.clientKey(r)
 
-	if !s.auth.CheckCredentials(username, password) {
-		// Slows down guessing.
-		time.Sleep(s.loginFailDelay)
-		data := loginData{base: base{Title: "Sign in"}, Error: "Wrong username or password", Username: username}
-		if r.Header.Get("HX-Request") == "true" {
-			// htmx only swaps 2xx responses, so the re-rendered form goes out as 200.
-			s.r.fragment(w, http.StatusOK, "login", "login_form", data)
-			return
+	// While locked out the password isn't even checked, so a lucky guess learns nothing.
+	if ok, wait := s.limiter.Allow(client); !ok {
+		slog.Warn("sign-in blocked", "client", client, "retry_in", wait.Round(time.Second))
+		minutes := int(wait/time.Minute) + 1
+		msg := fmt.Sprintf("Too many failed attempts. Try again in %d minute", minutes)
+		if minutes != 1 {
+			msg += "s"
 		}
-		s.r.page(w, http.StatusUnauthorized, "login", data)
+		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+		s.loginError(w, r, http.StatusTooManyRequests, msg+".", username)
 		return
 	}
 
+	if !s.auth.CheckCredentials(username, password) {
+		s.limiter.Fail(client)
+		slog.Warn("sign-in failed", "client", client)
+		// Slows down guessing.
+		time.Sleep(s.loginFailDelay)
+		s.loginError(w, r, http.StatusUnauthorized, "Wrong username or password", username)
+		return
+	}
+	s.limiter.Succeed(client)
+
 	s.auth.Issue(w)
 	auth.Redirect(w, r, "/")
+}
+
+// loginError shows the sign-in form again with a message. htmx only swaps 2xx responses, so for
+// htmx the re-rendered form goes out as 200; ordinary requests get the real status.
+func (s *Server) loginError(w http.ResponseWriter, r *http.Request, status int, msg, username string) {
+	data := loginData{base: base{Title: "Sign in"}, Error: msg, Username: username}
+	if r.Header.Get("HX-Request") == "true" {
+		s.r.fragment(w, http.StatusOK, "login", "login_form", data)
+		return
+	}
+	s.r.page(w, status, "login", data)
+}
+
+// clientKey identifies who is signing in, for the rate limit. Behind a trusted reverse proxy that is
+// the last X-Forwarded-For entry (the address the proxy itself saw; earlier entries can be forged by
+// the client); otherwise it is the connection's own address.
+func (s *Server) clientKey(r *http.Request) string {
+	if s.cfg.TrustProxy {
+		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+			last := xff[strings.LastIndex(xff, ",")+1:]
+			if ip := strings.TrimSpace(last); ip != "" {
+				return ip
+			}
+		}
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
@@ -185,7 +246,7 @@ func (s *Server) errorPage(w http.ResponseWriter, r *http.Request, status int, h
 		writeJSON(w, status, map[string]string{"error": message})
 		return
 	}
-	s.r.page(w, status, "error", errorData{base: base{Title: heading, Nav: "other"}, Heading: heading, Message: message})
+	s.r.page(w, status, "error", errorData{base: base{Title: heading, App: true}, Heading: heading, Message: message})
 }
 
 func (s *Server) notFound(w http.ResponseWriter, r *http.Request) {
@@ -223,12 +284,24 @@ func serverError(w http.ResponseWriter, err error) {
 
 // securityHeaders sets conservative defaults. There is no inline script or style anywhere in the
 // templates, so the CSP can stay strict.
-func securityHeaders(next http.Handler) http.Handler {
+//
+// Cache-Control defaults to no-store so pages (which show private memories) are never written to
+// the browser's disk cache; the handlers for static files and photos override it with their own.
+// HSTS is sent only when the site is configured for HTTPS.
+func securityHeaders(secure bool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "same-origin")
+		h.Set("Cross-Origin-Opener-Policy", "same-origin")
+		h.Set("Cross-Origin-Resource-Policy", "same-origin")
+		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()")
+		h.Set("Cache-Control", "no-store")
+		if secure {
+			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
 		next.ServeHTTP(w, r)
 	})
 }

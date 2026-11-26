@@ -13,8 +13,7 @@ func TestNewMemoryForm(t *testing.T) {
 	_, body := get(t, h, c, "/new")
 
 	for _, want := range []string{
-		`class="app sheet"`, // full-screen on phones: no top bar or tab bar
-		`<a class="textbtn l" href="/">Cancel</a>`, `<button class="textbtn r" type="submit">Save</button>`, `<h1>New memory</h1>`,
+		`<a class="textbtn" href="/" data-close>Cancel</a>`, `<button class="textbtn save" type="submit">Save</button>`, `<h1>New memory</h1>`,
 		`enctype="multipart/form-data" data-upload`, `data-thumbs`, `for="photo-input"`, `id="photo-input" name="photo" accept="image/*" multiple`,
 		`name="caption"`, `name="location"`, `name="date" type="datetime-local"`, `name="tags"`, `name="store_gps" role="switch"`,
 		`<progress`, `data-note`, `data-error hidden`, "Leave blank to use the first photo's date, or now",
@@ -38,11 +37,11 @@ func TestNewMemoryForm(t *testing.T) {
 func TestEditFormShowsPhotosAndKeepsInput(t *testing.T) {
 	e := newTestEnv(t, false, nil)
 	c := loginCookie(t, e.h)
-	loc := e.upload(t, c, "/new", url.Values{"caption": {"Sunset"}, "location": {"Lisbon"}, "tags": {"beach"}, "date": {"2026-11-17T18:00"}},
-		[]filePart{photoPart(t, "a.jpg", 50, 50), photoPart(t, "b.jpg", 50, 50)}).Header().Get("Location")
+	loc := memoryPath(t, e.upload(t, c, "/new", url.Values{"caption": {"Sunset"}, "location": {"Lisbon"}, "tags": {"beach"}, "date": {"2026-11-17T18:00"}},
+		[]filePart{photoPart(t, "a.jpg", 50, 50), photoPart(t, "b.jpg", 50, 50)}).Header().Get("Location"))
 
 	body := do(e.h, "GET", loc+"/edit", nil, withCookie(c)).Body.String()
-	for _, want := range []string{`<h1>Edit memory</h1>`, `<a class="textbtn l" href="` + loc + `">Cancel</a>`, `>Sunset</textarea>`,
+	for _, want := range []string{`<h1>Edit memory</h1>`, `>Sunset</textarea>`,
 		`value="Lisbon"`, `value="beach"`, `type="datetime-local" value="2026-11-17T18:00" required`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("edit form lacks %q", want)
@@ -69,7 +68,7 @@ func TestSignInPage(t *testing.T) {
 		body := do(h, "GET", "/login", nil).Body.String()
 		for _, want := range []string{
 			`class="signin"`, `<h1 class="brand">Orca</h1>`, `Your private memories.`, `Private. Only you can see this.`,
-			`<canvas class="art" data-scene="lake"`, `src="/static/art.js?v=`, `for="username">Username`, `for="password">Password`,
+			`for="username">Username`, `for="password">Password`,
 			`id="username" name="username"`, `id="password" name="password" type="password"`, `Sign in</button>`,
 		} {
 			if !strings.Contains(body, want) {
@@ -77,7 +76,7 @@ func TestSignInPage(t *testing.T) {
 			}
 		}
 		// No app chrome and, above all, none of the library's photos.
-		if strings.Contains(body, "/photos/") || strings.Contains(body, `class="tabbar"`) || strings.Contains(body, `class="side"`) {
+		if strings.Contains(body, "/photos/") || strings.Contains(body, `class="bar"`) || strings.Contains(body, `<canvas`) {
 			t.Error("sign-in page shows app chrome or photos")
 		}
 	})

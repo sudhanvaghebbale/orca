@@ -22,7 +22,7 @@ var migrationFiles embed.FS
 // The PRAGMAs go in the DSN so they apply to every pooled connection, not just the first.
 // WAL is safe here because the file lives on a local disk (never a macOS bind mount into Docker).
 func Open(path string) (*sql.DB, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
 	dsn := "file:" + path +

@@ -89,7 +89,7 @@ func TestPagesReferenceVersionedAssets(t *testing.T) {
 		}
 	}
 	found := versionedRe.FindAllStringSubmatch(body, -1)
-	if len(found) != 4 { // stylesheet, htmx, app.js, and the sign-in artwork script
+	if len(found) != 3 { // stylesheet, htmx and app.js
 		t.Fatalf("versioned asset links = %v", found)
 	}
 
@@ -139,8 +139,7 @@ func TestErrorPages(t *testing.T) {
 	for _, path := range []string{"/nope", "/p/999", "/p/abc", "/p/999/edit"} {
 		rec := do(e.h, "GET", path, nil, withCookie(c))
 		body := rec.Body.String()
-		if rec.Code != 404 || !strings.Contains(body, "Page not found") || !strings.Contains(body, "Back to your memories") ||
-			!strings.Contains(body, `class="tabbar"`) {
+		if rec.Code != 404 || !strings.Contains(body, "Page not found") || !strings.Contains(body, "Back to your memories") || !strings.Contains(body, `class="bar"`) {
 			t.Errorf("GET %s: code=%d body=%q", path, rec.Code, body)
 		}
 	}
@@ -167,11 +166,11 @@ func TestPhotoURLsDifferEvenWhenIDsAreReused(t *testing.T) {
 	c := loginCookie(t, e.h)
 	thumb := regexp.MustCompile(`<img src="/photos/(\d+)/(?:thumb|full)\?v=([0-9a-f]+)`)
 
-	first := e.upload(t, c, "/new", url.Values{"caption": {"one"}}, []filePart{photoPart(t, "a.jpg", 60, 60)}).Header().Get("Location")
+	first := memoryPath(t, e.upload(t, c, "/new", url.Values{"caption": {"one"}}, []filePart{photoPart(t, "a.jpg", 60, 60)}).Header().Get("Location"))
 	a := thumb.FindStringSubmatch(do(e.h, "GET", first, nil, withCookie(c)).Body.String())
 	do(e.h, "POST", first+"/delete", nil, withCookie(c))
 
-	second := e.upload(t, c, "/new", url.Values{"caption": {"two"}}, []filePart{photoPart(t, "b.jpg", 60, 60)}).Header().Get("Location")
+	second := memoryPath(t, e.upload(t, c, "/new", url.Values{"caption": {"two"}}, []filePart{photoPart(t, "b.jpg", 60, 60)}).Header().Get("Location"))
 	b := thumb.FindStringSubmatch(do(e.h, "GET", second, nil, withCookie(c)).Body.String())
 
 	if a == nil || b == nil {

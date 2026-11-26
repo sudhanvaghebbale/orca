@@ -9,6 +9,12 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
+)
+
+const (
+	placeholderPassword = "change-me" // the value in .env.example
+	minPasswordLen      = 10
 )
 
 type Config struct {
@@ -17,6 +23,9 @@ type Config struct {
 	SessionSecret []byte
 	SessionTTL    time.Duration
 	CookieSecure  bool
+	// TrustProxy makes the sign-in rate limit identify clients by the X-Forwarded-For header that a
+	// reverse proxy in front of Orca adds, instead of by the proxy's own address.
+	TrustProxy bool
 
 	KeepOriginals   bool
 	StoreGPSDefault bool
@@ -79,6 +88,14 @@ func Load() (*Config, error) {
 		Username: required("APP_USERNAME"),
 		Password: required("APP_PASSWORD"),
 	}
+	switch {
+	case c.Password == "":
+		// already reported as missing
+	case c.Password == placeholderPassword:
+		problems = append(problems, "APP_PASSWORD is still the example value; choose your own")
+	case utf8.RuneCountInString(c.Password) < minPasswordLen:
+		problems = append(problems, fmt.Sprintf("APP_PASSWORD must be at least %d characters", minPasswordLen))
+	}
 	secret := required("SESSION_SECRET")
 	if secret != "" && len(secret) < 32 {
 		problems = append(problems, "SESSION_SECRET must be at least 32 characters (try: openssl rand -base64 32)")
@@ -87,7 +104,8 @@ func Load() (*Config, error) {
 
 	days := intEnv("SESSION_DAYS", 90, &problems)
 	c.SessionTTL = time.Duration(days) * 24 * time.Hour
-	c.CookieSecure = boolEnv("COOKIE_SECURE", false)
+	c.CookieSecure = boolEnv("COOKIE_SECURE", false, &problems)
+	c.TrustProxy = boolEnv("TRUST_PROXY", false, &problems)
 	c.MaxUploadMB = intEnv("MAX_UPLOAD_MB", 300, &problems)
 	c.Port = strEnv("PORT", "3000")
 	c.loadStorage(&problems)
@@ -105,8 +123,8 @@ func LoadStorage() (*Config, error) {
 }
 
 func (c *Config) loadStorage(problems *[]string) {
-	c.KeepOriginals = boolEnv("KEEP_ORIGINALS", false)
-	c.StoreGPSDefault = boolEnv("STORE_GPS_DEFAULT", false)
+	c.KeepOriginals = boolEnv("KEEP_ORIGINALS", false, problems)
+	c.StoreGPSDefault = boolEnv("STORE_GPS_DEFAULT", false, problems)
 	c.ThumbSize = intEnv("THUMB_SIZE", 800, problems)
 	c.DBPath = strEnv("DB_PATH", "./data/photos.db")
 	c.UploadsDir = strEnv("UPLOADS_DIR", "./data/uploads")
@@ -126,12 +144,20 @@ func strEnv(name, def string) string {
 	return def
 }
 
-func boolEnv(name string, def bool) bool {
-	v := os.Getenv(name)
-	if v == "" {
+// boolEnv accepts true/false, 1/0, yes/no and on/off in any case. Anything else is an error rather
+// than a silent "false": a mistyped COOKIE_SECURE must not quietly turn the protection off.
+func boolEnv(name string, def bool, problems *[]string) bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv(name)))
+	switch v {
+	case "":
 		return def
+	case "true", "1", "yes", "on":
+		return true
+	case "false", "0", "no", "off":
+		return false
 	}
-	return v == "true"
+	*problems = append(*problems, name+" must be true or false")
+	return def
 }
 
 func intEnv(name string, def int, problems *[]string) int {

@@ -31,6 +31,8 @@ services:
       - /tmp
     cap_drop:
       - ALL
+    # Orca is a single Go process; this stops a runaway from exhausting the host's process table.
+    pids_limit: 256
     security_opt:
       - no-new-privileges:true
     stop_grace_period: 15s

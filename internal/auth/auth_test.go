@@ -69,7 +69,7 @@ func TestIssueSetsHardenedCookie(t *testing.T) {
 	rec := httptest.NewRecorder()
 	m.Issue(rec)
 	c := rec.Result().Cookies()[0]
-	if c.Name != "sid" || !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteLaxMode || c.Path != "/" {
+	if c.Name != "__Host-sid" || !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteLaxMode || c.Path != "/" {
 		t.Errorf("cookie not hardened: %+v", c)
 	}
 	if c.MaxAge != 90*24*3600 {
@@ -123,5 +123,28 @@ func TestRequireRedirects(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != 200 || rec.Body.String() != "secret" {
 		t.Errorf("valid: code=%d body=%q", rec.Code, rec.Body.String())
+	}
+}
+
+func TestPlainHTTPCookieHasNoHostPrefix(t *testing.T) {
+	rec := httptest.NewRecorder()
+	newManager().Issue(rec) // secure=false, e.g. local development over http
+	if name := rec.Result().Cookies()[0].Name; name != "sid" {
+		t.Errorf("cookie name = %q, want sid (the __Host- prefix needs Secure)", name)
+	}
+}
+
+func TestChangingCredentialsEndsSessions(t *testing.T) {
+	secret := []byte(strings.Repeat("s", 32))
+	old := New("me", "old-password", secret, time.Hour, false)
+	tok := old.token()
+	if !old.validToken(tok) {
+		t.Fatal("token should be valid for the manager that issued it")
+	}
+	if New("me", "new-password", secret, time.Hour, false).validToken(tok) {
+		t.Error("a session survived a password change")
+	}
+	if New("someone", "old-password", secret, time.Hour, false).validToken(tok) {
+		t.Error("a session survived a username change")
 	}
 }

@@ -106,7 +106,7 @@ func encodeJPEG(img image.Image, quality int) ([]byte, error) {
 type Store struct{ dir string }
 
 func NewStore(dir string) (*Store, error) {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
 	return &Store{dir: dir}, nil

@@ -42,6 +42,10 @@ func run() error {
 		return err
 	}
 
+	if !cfg.CookieSecure {
+		slog.Warn("COOKIE_SECURE is off: the session cookie will be sent over plain HTTP. Serve Orca over HTTPS and set COOKIE_SECURE=true unless this is a local test.")
+	}
+
 	database, err := db.Open(cfg.DBPath)
 	if err != nil {
 		return err
@@ -73,7 +77,12 @@ func run() error {
 		Addr:              ":" + cfg.Port,
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       2 * time.Minute,
+		// A whole upload (up to MAX_UPLOAD_MB over a phone connection) is read and processed within
+		// these, so they are generous; they exist so a stalled client can't hold a connection forever.
+		ReadTimeout:    15 * time.Minute,
+		WriteTimeout:   20 * time.Minute,
+		IdleTimeout:    2 * time.Minute,
+		MaxHeaderBytes: 32 << 10,
 	}
 
 	// Listen first so a port conflict is reported before we claim to be serving.

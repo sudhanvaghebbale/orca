@@ -1,6 +1,6 @@
-// Small enhancements; every page still works without this script.
-//  1. Photo uploads: shrink photos in the browser, keep their EXIF, show progress.
-//  2. A lightbox for photos on the post page.
+// Small enhancements.
+//  1. The dialog that memories and the new/edit form load into (htmx fetches them, this opens it).
+//  2. Photo uploads: shrink photos in the browser, keep their EXIF, show progress.
 //  3. The service worker (installable app, faster loads) and its logout housekeeping.
 (() => {
   'use strict';
@@ -51,6 +51,26 @@
     }
   }
 
+  // --- Dialog ---
+  const modal = document.getElementById('modal');
+  const modalBody = document.getElementById('modal-body');
+
+  if (modal) { // the sign-in page has none
+    document.addEventListener('htmx:afterSwap', (event) => {
+      if (event.detail.target === modalBody && !modal.open) modal.showModal();
+    });
+    modal.addEventListener('click', (event) => {
+      if (event.target === modal || event.target.closest('[data-close]')) {
+        event.preventDefault();
+        modal.close();
+      }
+    });
+    modal.addEventListener('close', () => { // forget the form, and any photos picked in it
+      modalBody.replaceChildren();
+      picked.length = 0;
+    });
+  }
+
   // --- Photo picker: choose photos, see them as previews, remove any before saving ---
   // The browser keeps one list per file input, and can't drop a single file from it, so the chosen
   // files are kept here and the input is emptied after each pick.
@@ -87,7 +107,7 @@
     renderPicks(input.form);
   });
 
-  // --- Saving: shrink the photos, send everything with progress, then go to the memory ---
+  // --- Saving: shrink the photos, send everything with progress, then show the page again ---
   document.addEventListener('submit', async (event) => {
     const form = event.target;
     if (!(form instanceof HTMLFormElement) || !form.hasAttribute('data-upload')) return;
@@ -143,88 +163,19 @@
       }
       let body = {};
       try { body = JSON.parse(xhr.responseText); } catch { /* not JSON */ }
-      if (xhr.status === 200 && body.redirect) location.assign(body.redirect);
-      else fail(body.error || `Upload failed (${xhr.status}).`);
+      if (xhr.status === 200 && body.redirect) {
+        const to = new URL(body.redirect, location);
+        if (to.pathname + to.search === location.pathname + location.search) { // same page: show the new memory
+          location.hash = to.hash;
+          location.reload();
+        } else {
+          location.assign(to);
+        }
+      } else fail(body.error || `Upload failed (${xhr.status}).`);
     };
     xhr.onerror = () => fail("Couldn't reach the server.");
     xhr.send(data);
   });
-
-  // --- Pickers that apply as soon as they change (the archive's month list) ---
-  document.addEventListener('change', (event) => {
-    const select = event.target;
-    if (select instanceof HTMLSelectElement && select.hasAttribute('data-autosubmit') && select.form) select.form.requestSubmit();
-  });
-
-  // --- Carousels: keep the dots and the "2/5" count in step with the swipe ---
-  document.querySelectorAll('.carousel').forEach((carousel) => {
-    const post = carousel.closest('.post, .memory');
-    if (!post) return;
-    const dots = [...post.querySelectorAll('.dots i')];
-    const count = post.querySelector('.count');
-    if (!dots.length && !count) return;
-    const total = carousel.children.length;
-    carousel.addEventListener('scroll', () => {
-      const i = Math.round(carousel.scrollLeft / carousel.clientWidth);
-      dots.forEach((dot, n) => dot.classList.toggle('on', n === i));
-      if (count) count.textContent = `${i + 1}/${total}`;
-    }, { passive: true });
-  });
-
-  // --- Back link: return to where you came from (a tag page, a search) when that was this site ---
-  document.addEventListener('click', (event) => {
-    const link = event.target.closest('a[data-back]');
-    if (!link || event.metaKey || event.ctrlKey || event.shiftKey) return;
-    try {
-      if (history.length > 1 && new URL(document.referrer).origin === location.origin) {
-        event.preventDefault();
-        history.back();
-      }
-    } catch { /* no referrer: follow the link */ }
-  });
-
-  // --- Photo viewer ---
-  const dialog = document.getElementById('lightbox');
-  if (dialog) {
-    const links = [...document.querySelectorAll('a[data-lightbox]')];
-    const img = dialog.querySelector('img');
-    const counter = dialog.querySelector('[data-lb-count]');
-    let index = 0;
-
-    const show = (i) => {
-      index = (i + links.length) % links.length;
-      img.src = links[index].href;
-      counter.textContent = `${index + 1} / ${links.length}`;
-    };
-
-    dialog.classList.toggle('single', links.length < 2);
-    links.forEach((link, i) => link.addEventListener('click', (e) => {
-      e.preventDefault();
-      show(i);
-      dialog.showModal();
-    }));
-
-    dialog.addEventListener('click', (e) => {
-      const action = e.target.closest('[data-lb]')?.dataset.lb;
-      if (action === 'prev') show(index - 1);
-      else if (action === 'next') show(index + 1);
-      else if (action === 'close' || e.target === dialog || e.target === img) dialog.close();
-    });
-    dialog.addEventListener('keydown', (e) => {
-      if (e.key === 'ArrowLeft') show(index - 1);
-      if (e.key === 'ArrowRight') show(index + 1);
-    });
-    dialog.addEventListener('close', () => img.removeAttribute('src'));
-
-    let startX = null;
-    dialog.addEventListener('touchstart', (e) => { startX = e.touches[0].clientX; }, { passive: true });
-    dialog.addEventListener('touchend', (e) => {
-      if (startX === null) return;
-      const dx = e.changedTouches[0].clientX - startX;
-      startX = null;
-      if (Math.abs(dx) > 50 && links.length > 1) show(index + (dx < 0 ? 1 : -1));
-    });
-  }
 
   // --- Service worker ---
   if ('serviceWorker' in navigator) {

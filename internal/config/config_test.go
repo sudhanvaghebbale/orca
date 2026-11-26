@@ -10,7 +10,7 @@ import (
 
 func setEnv(t *testing.T, kv map[string]string) {
 	t.Helper()
-	for _, k := range []string{"APP_USERNAME", "APP_PASSWORD", "SESSION_SECRET", "SESSION_DAYS", "THUMB_SIZE", "COOKIE_SECURE", "PORT"} {
+	for _, k := range []string{"APP_USERNAME", "APP_PASSWORD", "SESSION_SECRET", "SESSION_DAYS", "THUMB_SIZE", "COOKIE_SECURE", "TRUST_PROXY", "KEEP_ORIGINALS", "PORT"} {
 		t.Setenv(k, "")
 	}
 	for k, v := range kv {
@@ -21,7 +21,7 @@ func setEnv(t *testing.T, kv map[string]string) {
 func TestLoadValid(t *testing.T) {
 	setEnv(t, map[string]string{
 		"APP_USERNAME":   "me",
-		"APP_PASSWORD":   "pw",
+		"APP_PASSWORD":   "a-long-password",
 		"SESSION_SECRET": strings.Repeat("x", 32),
 		"SESSION_DAYS":   "2",
 	})
@@ -43,12 +43,12 @@ func TestLoadRejectsMissingAndShort(t *testing.T) {
 		t.Fatalf("want missing-var error, got %v", err)
 	}
 
-	setEnv(t, map[string]string{"APP_USERNAME": "me", "APP_PASSWORD": "pw", "SESSION_SECRET": "short"})
+	setEnv(t, map[string]string{"APP_USERNAME": "me", "APP_PASSWORD": "a-long-password", "SESSION_SECRET": "short"})
 	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "at least 32") {
 		t.Fatalf("want short-secret error, got %v", err)
 	}
 
-	setEnv(t, map[string]string{"APP_USERNAME": "me", "APP_PASSWORD": "pw", "SESSION_SECRET": strings.Repeat("x", 32), "SESSION_DAYS": "abc"})
+	setEnv(t, map[string]string{"APP_USERNAME": "me", "APP_PASSWORD": "a-long-password", "SESSION_SECRET": strings.Repeat("x", 32), "SESSION_DAYS": "abc"})
 	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "SESSION_DAYS") {
 		t.Fatalf("want bad-int error, got %v", err)
 	}
@@ -90,5 +90,41 @@ func TestLoadStorageNeedsNoCredentials(t *testing.T) {
 	t.Setenv("THUMB_SIZE", "huge")
 	if _, err := LoadStorage(); err == nil || !strings.Contains(err.Error(), "THUMB_SIZE") {
 		t.Errorf("bad value accepted: %v", err)
+	}
+}
+
+func TestLoadRejectsWeakPasswords(t *testing.T) {
+	for pw, want := range map[string]string{
+		"change-me": "example value",
+		"short":     "at least 10",
+	} {
+		setEnv(t, map[string]string{"APP_USERNAME": "me", "APP_PASSWORD": pw, "SESSION_SECRET": strings.Repeat("x", 32)})
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("password %q: want error containing %q, got %v", pw, want, err)
+		}
+	}
+}
+
+func TestBooleansAreStrict(t *testing.T) {
+	base := map[string]string{"APP_USERNAME": "me", "APP_PASSWORD": "a-long-password", "SESSION_SECRET": strings.Repeat("x", 32)}
+	for v, want := range map[string]bool{"true": true, "TRUE": true, "True": true, "1": true, "yes": true, "false": false, "0": false} {
+		env := map[string]string{"COOKIE_SECURE": v}
+		for k, x := range base {
+			env[k] = x
+		}
+		setEnv(t, env)
+		c, err := Load()
+		if err != nil || c.CookieSecure != want {
+			t.Errorf("COOKIE_SECURE=%q: got %v, %v; want %v", v, c, err, want)
+		}
+	}
+	// A typo must fail loudly, never silently disable the Secure flag.
+	env := map[string]string{"COOKIE_SECURE": "ture"}
+	for k, x := range base {
+		env[k] = x
+	}
+	setEnv(t, env)
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "COOKIE_SECURE must be true or false") {
+		t.Errorf("want strict-bool error, got %v", err)
 	}
 }

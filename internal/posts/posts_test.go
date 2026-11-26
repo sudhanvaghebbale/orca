@@ -350,27 +350,19 @@ func TestSearchAndFilters(t *testing.T) {
 		f    Filter
 		want []int64
 	}{
-		"no filter":         {Filter{}, []int64{a, c, b}},
-		"caption word":      {Filter{Query: "sunset"}, []int64{a}},
-		"prefix":            {Filter{Query: "sun"}, []int64{a}},
-		"case-insensitive":  {Filter{Query: "SUNSET"}, []int64{a}},
-		"location":          {Filter{Query: "lisbon"}, []int64{a}},
-		"tag via text":      {Filter{Query: "volunteer"}, []int64{c}},
-		"hyphenated tag":    {Filter{Query: "golden-hour"}, []int64{a}},
-		"caption and tag":   {Filter{Query: "beach"}, []int64{a, c}},
-		"all words needed":  {Filter{Query: "beach cleanup"}, []int64{c}},
-		"no match":          {Filter{Query: "zebra"}, nil},
-		"blank query":       {Filter{Query: "  "}, []int64{a, c, b}},
-		"punctuation only":  {Filter{Query: `"()`}, []int64{a, c, b}},
-		"fts syntax":        {Filter{Query: `sun OR (`}, nil}, // "OR" is just another word here
-		"tag":               {Filter{Tag: "beach"}, []int64{a, c}},
-		"unknown tag":       {Filter{Tag: "nope"}, nil},
-		"month":             {Filter{Month: "2026-10"}, []int64{c, b}},
-		"empty month":       {Filter{Month: "2026-09"}, nil},
-		"invalid month":     {Filter{Month: "2026-13"}, nil},
-		"tag and month":     {Filter{Tag: "beach", Month: "2026-10"}, []int64{c}},
-		"all three":         {Filter{Query: "cleanup", Tag: "beach", Month: "2026-10"}, []int64{c}},
-		"december rollover": {Filter{Month: "2025-12"}, nil},
+		"no filter":        {Filter{}, []int64{a, c, b}},
+		"caption word":     {Filter{Query: "sunset"}, []int64{a}},
+		"prefix":           {Filter{Query: "sun"}, []int64{a}},
+		"case-insensitive": {Filter{Query: "SUNSET"}, []int64{a}},
+		"location":         {Filter{Query: "lisbon"}, []int64{a}},
+		"tag via text":     {Filter{Query: "volunteer"}, []int64{c}},
+		"hyphenated tag":   {Filter{Query: "golden-hour"}, []int64{a}},
+		"caption and tag":  {Filter{Query: "beach"}, []int64{a, c}},
+		"all words needed": {Filter{Query: "beach cleanup"}, []int64{c}},
+		"no match":         {Filter{Query: "zebra"}, nil},
+		"blank query":      {Filter{Query: "  "}, []int64{a, c, b}},
+		"punctuation only": {Filter{Query: `"()`}, []int64{a, c, b}},
+		"fts syntax":       {Filter{Query: `sun OR (`}, nil}, // "OR" is just another word here
 	} {
 		if got := find(t, d, tc.f); !reflect.DeepEqual(got, tc.want) && !(len(got) == 0 && len(tc.want) == 0) {
 			t.Errorf("%s: got %v, want %v", name, got, tc.want)
@@ -410,7 +402,7 @@ func TestFilteredPagination(t *testing.T) {
 	var seen int
 	var cursor *Cursor
 	for pages := 0; pages < 10; pages++ {
-		list, next, err := List(ctx, d, Filter{Tag: "bulk"}, cursor, 2)
+		list, next, err := List(ctx, d, Filter{Query: "bulk"}, cursor, 2)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -442,18 +434,10 @@ func TestMonths(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("all: %v, %v", got, err)
 	}
-	// Narrowed by tag, and its own month filter is ignored.
-	got, _ = Months(ctx, d, Filter{Tag: "beach", Month: "2026-11"})
+	// Narrowed by the search text.
+	got, _ = Months(ctx, d, Filter{Query: "beach"})
 	if want := []MonthCount{{"2026-11", 1}, {"2026-10", 1}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("tag: %v", got)
-	}
-}
-
-func TestValidMonth(t *testing.T) {
-	for in, want := range map[string]bool{"2026-11": true, "2026-1": false, "2026-13": false, "": false, "2026-11-01": false, "abcd-ef": false} {
-		if ValidMonth(in) != want {
-			t.Errorf("ValidMonth(%q) = %v", in, !want)
-		}
 	}
 }
 
@@ -488,67 +472,10 @@ func TestSourceHashMarksImportedPhotos(t *testing.T) {
 	}
 }
 
-func TestStatsAndTags(t *testing.T) {
-	ctx, d := context.Background(), testDB(t)
-
-	empty, err := GetStats(ctx, d)
-	if err != nil || empty != (Stats{}) {
-		t.Fatalf("empty stats: %+v, %v", empty, err)
-	}
-	if tags, err := Tags(ctx, d, 0); err != nil || len(tags) != 0 {
-		t.Fatalf("empty tags: %v, %v", tags, err)
-	}
-
-	mk := func(date string, tags []string, files ...string) {
-		var add []NewPhoto
-		for _, f := range files {
-			add = append(add, photo(f, ""))
-		}
-		if _, err := Create(ctx, d, Input{Caption: "x", Date: date, Tags: tags}, add); err != nil {
-			t.Fatal(err)
-		}
-	}
-	mk("2025-03-01T10:00", []string{"beach"}, "old1", "old2")
-	mk("2026-06-01T10:00", []string{"beach", "trip"}, "mid")
-	mk("2026-07-01T10:00", []string{"beach"}) // newest, but has no photo
-	mk("2026-08-01T10:00", []string{"food"}, "new1", "new2")
-
-	s, err := GetStats(ctx, d)
-	if err != nil || s.Memories != 4 || s.Photos != 5 || s.Years != 2 || s.CoverFile != "new1" || s.CoverID == 0 {
-		t.Errorf("stats: %+v, %v", s, err)
-	}
-
-	tags, err := Tags(ctx, d, 0)
-	if err != nil || len(tags) != 3 {
-		t.Fatalf("tags: %v, %v", tags, err)
-	}
-	// Busiest first, ties by name.
-	if tags[0].Name != "beach" || tags[0].Count != 3 || tags[1].Name != "food" || tags[2].Name != "trip" {
-		t.Errorf("order: %+v", tags)
-	}
-	// A tag's cover is the newest photo among its memories: "beach" skips the newer photo-less memory.
-	if tags[0].CoverFile != "mid" || tags[1].CoverFile != "new1" || tags[2].CoverFile != "mid" {
-		t.Errorf("covers: %+v", tags)
-	}
-
-	if limited, _ := Tags(ctx, d, 2); len(limited) != 2 {
-		t.Errorf("limit ignored: %v", limited)
-	}
-
-	// A tag whose memories have no photos has no cover.
-	mk("2026-09-01T10:00", []string{"words", "words2"})
-	all, _ := Tags(ctx, d, 0)
-	for _, tc := range all {
-		if tc.Name == "words" && (tc.CoverID != 0 || tc.CoverFile != "") {
-			t.Errorf("photo-less tag has a cover: %+v", tc)
-		}
-	}
-}
-
 func TestFavorites(t *testing.T) {
 	ctx, d := context.Background(), testDB(t)
 	a := mustCreate(t, d, "first", "2026-01-01T00:00", "x")
-	b := mustCreate(t, d, "second", "2026-01-02T00:00")
+	mustCreate(t, d, "second", "2026-01-02T00:00")
 	c := mustCreate(t, d, "third", "2026-01-03T00:00", "x")
 
 	if p, _ := Get(ctx, d, a); p.Favorite {
@@ -571,29 +498,10 @@ func TestFavorites(t *testing.T) {
 		t.Error("favouriting changed updated_at")
 	}
 
-	// The list carries the flag, and the filter keeps only favourites (and combines with others).
-	if got := find(t, d, Filter{Favorites: true}); !reflect.DeepEqual(got, []int64{c, a}) {
-		t.Errorf("favourites: %v", got)
-	}
-	if got := find(t, d, Filter{}); !reflect.DeepEqual(got, []int64{c, b, a}) {
-		t.Errorf("unfiltered: %v", got)
-	}
-	if got := find(t, d, Filter{Favorites: true, Query: "third"}); !reflect.DeepEqual(got, []int64{c}) {
-		t.Errorf("favourites and search: %v", got)
-	}
-	if got := find(t, d, Filter{Favorites: true, Month: "2026-02"}); len(got) != 0 {
-		t.Errorf("favourites and month: %v", got)
-	}
+	// The list carries the flag.
 	list, _, _ := List(ctx, d, Filter{}, nil, 10)
 	if !list[0].Favorite || list[1].Favorite || !list[2].Favorite {
 		t.Errorf("flags in list: %v %v %v", list[0].Favorite, list[1].Favorite, list[2].Favorite)
-	}
-
-	if s, _ := GetStats(ctx, d); s.Favorites != 2 {
-		t.Errorf("stats favourites = %d", s.Favorites)
-	}
-	if months, _ := Months(ctx, d, Filter{Favorites: true}); len(months) != 1 || months[0].Count != 2 {
-		t.Errorf("months under favourites: %v", months)
 	}
 
 	// Turning it off, idempotence, and a missing memory.
@@ -603,8 +511,8 @@ func TestFavorites(t *testing.T) {
 	if err := SetFavorite(ctx, d, a, false); err != nil {
 		t.Errorf("repeating an unfavourite should be fine: %v", err)
 	}
-	if got := find(t, d, Filter{Favorites: true}); !reflect.DeepEqual(got, []int64{c}) {
-		t.Errorf("after unfavouriting: %v", got)
+	if p, _ := Get(ctx, d, a); p.Favorite {
+		t.Error("still a favourite after unfavouriting")
 	}
 	if err := SetFavorite(ctx, d, 999, true); !errors.Is(err, ErrNotFound) {
 		t.Errorf("missing memory: %v", err)

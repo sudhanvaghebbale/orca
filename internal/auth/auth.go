@@ -13,6 +13,9 @@ import (
 	"time"
 )
 
+// CookieName is the session cookie's name. Over HTTPS it gains the "__Host-" prefix, which makes
+// browsers refuse the cookie unless it is Secure, has Path=/ and carries no Domain, so a
+// subdomain or an insecure sibling site can't plant or overwrite it.
 const CookieName = "sid"
 
 type Manager struct {
@@ -24,8 +27,19 @@ type Manager struct {
 	now      func() time.Time
 }
 
+// New builds a Manager. The signing key is derived from the secret and the credentials together, so
+// changing the username or password signs everyone out, including any stolen cookie.
 func New(username, password string, secret []byte, ttl time.Duration, secure bool) *Manager {
-	return &Manager{username: username, password: password, secret: secret, ttl: ttl, secure: secure, now: time.Now}
+	mac := hmac.New(sha256.New, secret)
+	mac.Write([]byte("orca/session/v1\x00" + username + "\x00" + password))
+	return &Manager{username: username, password: password, secret: mac.Sum(nil), ttl: ttl, secure: secure, now: time.Now}
+}
+
+func (m *Manager) cookieName() string {
+	if m.secure {
+		return "__Host-" + CookieName
+	}
+	return CookieName
 }
 
 // CheckCredentials compares both fields before deciding, so a wrong username takes as long as a
@@ -69,7 +83,7 @@ func (m *Manager) validToken(token string) bool {
 // Issue sets a fresh session cookie.
 func (m *Manager) Issue(w http.ResponseWriter) {
 	http.SetCookie(w, &http.Cookie{
-		Name:     CookieName,
+		Name:     m.cookieName(),
 		Value:    m.token(),
 		Path:     "/",
 		MaxAge:   int(m.ttl.Seconds()),
@@ -82,7 +96,7 @@ func (m *Manager) Issue(w http.ResponseWriter) {
 // Clear removes the session cookie.
 func (m *Manager) Clear(w http.ResponseWriter) {
 	http.SetCookie(w, &http.Cookie{
-		Name:     CookieName,
+		Name:     m.cookieName(),
 		Value:    "",
 		Path:     "/",
 		MaxAge:   -1,
@@ -94,7 +108,7 @@ func (m *Manager) Clear(w http.ResponseWriter) {
 
 // Valid reports whether the request carries a genuine, unexpired session cookie.
 func (m *Manager) Valid(r *http.Request) bool {
-	c, err := r.Cookie(CookieName)
+	c, err := r.Cookie(m.cookieName())
 	return err == nil && m.validToken(c.Value)
 }
 

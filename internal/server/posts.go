@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +20,8 @@ import (
 const (
 	// formMemory is how much of a multipart body stays in RAM; the rest spills to temp files.
 	formMemory = 8 << 20
+	// maxPhotosPerRequest keeps one submission from tying up the server with an endless batch.
+	maxPhotosPerRequest = 40
 )
 
 type originalLink struct {
@@ -29,9 +32,8 @@ type originalLink struct {
 
 type postView struct {
 	posts.Post
+	Title     string
 	DateLong  string
-	DateShort string
-	Aspect    string
 	Originals []originalLink
 }
 
@@ -44,33 +46,32 @@ type formValues struct{ Caption, Location, Date, Tags string }
 
 type formData struct {
 	base
-	Heading, Action, Submit, Cancel, Error string
-	Form                                   formValues
-	Photos                                 []posts.Photo // existing photos (edit only)
-	DateOptional                           bool
-	KeepOriginals                          bool
-	StoreGPS                               bool
+	Heading, Action, Error string
+	Form                   formValues
+	Photos                 []posts.Photo // existing photos (edit only)
+	DateOptional           bool
+	KeepOriginals          bool
+	StoreGPS               bool
 }
 
 // --- forms ---
 
 func (s *Server) newForm(v formValues, storeGPS bool, errMsg string) formData {
 	return formData{
-		base: base{Title: "New memory", Nav: "new", Sheet: true}, Heading: "New memory", Action: "/new", Submit: "Save", Cancel: "/",
+		base: base{Title: "New memory", App: true}, Heading: "New memory", Action: "/new",
 		Error: errMsg, Form: v, DateOptional: true, KeepOriginals: s.cfg.KeepOriginals, StoreGPS: storeGPS,
 	}
 }
 
 func (s *Server) editForm(p posts.Post, v formValues, storeGPS bool, errMsg string) formData {
-	url := "/p/" + strconv.FormatInt(p.ID, 10)
 	return formData{
-		base: base{Title: "Edit memory", Nav: "other", Sheet: true}, Heading: "Edit memory", Action: url, Submit: "Save", Cancel: url,
+		base: base{Title: "Edit memory", App: true}, Heading: "Edit memory", Action: "/p/" + strconv.FormatInt(p.ID, 10),
 		Error: errMsg, Form: v, Photos: p.Photos, KeepOriginals: s.cfg.KeepOriginals, StoreGPS: storeGPS,
 	}
 }
 
 func (s *Server) handleNewForm(w http.ResponseWriter, r *http.Request) {
-	s.r.page(w, http.StatusOK, "post_form", s.newForm(formValues{}, s.cfg.StoreGPSDefault, ""))
+	s.r.show(w, r, http.StatusOK, "post_form", s.newForm(formValues{}, s.cfg.StoreGPSDefault, ""))
 }
 
 func (s *Server) handleEditForm(w http.ResponseWriter, r *http.Request) {
@@ -78,7 +79,7 @@ func (s *Server) handleEditForm(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s.r.page(w, http.StatusOK, "post_form", s.editForm(p, formValues{
+	s.r.show(w, r, http.StatusOK, "post_form", s.editForm(p, formValues{
 		Caption: p.Caption, Location: p.Location, Date: p.Date, Tags: strings.Join(p.Tags, ", "),
 	}, s.cfg.StoreGPSDefault, ""))
 }
@@ -129,6 +130,9 @@ func (s *Server) ingestUploads(r *http.Request, storeGPS bool) ([]posts.NewPhoto
 		return nil, nil
 	}
 	uploads, exifs := r.MultipartForm.File["photo"], r.MultipartForm.File["exif"]
+	if len(uploads) > maxPhotosPerRequest {
+		return nil, fmt.Errorf("Add up to %d photos at a time.", maxPhotosPerRequest)
+	}
 	var added []posts.NewPhoto
 	for i, fh := range uploads {
 		if fh.Size == 0 { // an untouched file input still submits one empty part
@@ -141,7 +145,7 @@ func (s *Server) ingestUploads(r *http.Request, storeGPS bool) ([]posts.NewPhoto
 		}
 		var saved photos.Saved
 		if err == nil {
-			saved, err = s.store.Ingest(data, exifData, s.cfg.KeepOriginals, s.cfg.ThumbSize)
+			saved, err = s.ingestOne(r.Context(), data, exifData)
 		}
 		if err != nil {
 			s.discard(added)
@@ -157,6 +161,17 @@ func (s *Server) ingestUploads(r *http.Request, storeGPS bool) ([]posts.NewPhoto
 		added = append(added, np)
 	}
 	return added, nil
+}
+
+// ingestOne decodes and stores one photo, waiting its turn if other uploads are being processed.
+func (s *Server) ingestOne(ctx context.Context, data, exifData []byte) (photos.Saved, error) {
+	select {
+	case s.ingest <- struct{}{}:
+		defer func() { <-s.ingest }()
+	case <-ctx.Done():
+		return photos.Saved{}, ctx.Err()
+	}
+	return s.store.Ingest(data, exifData, s.cfg.KeepOriginals, s.cfg.ThumbSize)
 }
 
 func readPart(fh *multipart.FileHeader) ([]byte, error) {
@@ -212,7 +227,7 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	done(w, r, "/p/"+strconv.FormatInt(id, 10))
+	done(w, r, home(r)+"#m"+strconv.FormatInt(id, 10))
 }
 
 func (s *Server) handleUpdate(w http.ResponseWriter, r *http.Request) {
@@ -248,7 +263,7 @@ func (s *Server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.store.Remove(removed...)
-	done(w, r, "/p/"+strconv.FormatInt(p.ID, 10))
+	done(w, r, home(r)+"#m"+strconv.FormatInt(p.ID, 10))
 }
 
 func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
@@ -262,7 +277,7 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.store.Remove(files...)
-	auth.Redirect(w, r, "/")
+	auth.Redirect(w, r, home(r))
 }
 
 // --- responses: the upload script asks for JSON, everything else gets HTML ---

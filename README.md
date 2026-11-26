@@ -1,10 +1,11 @@
 # Orca
 
-A private, self-hosted, single-user photo journal: a feed of posts, each with photos, a caption, a
+A private, self-hosted, single-user photo journal: a feed of memories, each with photos, a caption, a
 location, a date and tags. Written in Go as one static binary, with server-rendered pages and
 [htmx](https://htmx.org). No Node, no npm.
 
-A photo-first feed, an archive grid, search, favourites, tags, a bulk importer, and an installable app.
+One page: search, and your memories as a feed or a grid. Plus favourites, tags, a bulk importer and
+an installable app.
 
 ## Run it
 
@@ -25,14 +26,14 @@ Other commands: `make test`, `make vet`. Flags: `-dev` (read `./web` from disk),
 
 ## Using it
 
-- **Home** is the feed: photos edge to edge (swipe through a memory's photos), grouped by month. The
-  circles at the top are *All*, *Favourites* and your busiest tags, each showing its newest photo.
-  Tap the heart to favourite a memory, and the pencil to edit it.
-- **Search** finds words in captions, places and tags, and lists every month and tag.
+Everything is on one page.
+
+- The **search box** finds words in captions, places and tags. A tag under a memory searches for itself.
+- The **Feed | Grid** switch changes the layout (the feed is the default). The grid draws the first
+  memory of a busy month large. Both group memories by month and keep scrolling as you go.
+- Click a memory to open it: all its photos, the caption, tags, the heart, Edit and Delete.
 - **New memory** takes photos (with previews you can remove), a caption, a place, a date and tags.
-- **Archive** shows every memory as a grid, with totals, search, a month picker and a Feed/Grid switch.
-- **Account** shows your totals and logs you out. On a computer the tabs become a column on the left,
-  and a column on the right lists months and tags.
+  Memories and the form open in a dialog, so you never leave the page.
 
 The interface follows the system's light or dark setting. Inter and Instrument Serif are bundled and
 served from the binary (SIL Open Font License; see `web/static/fonts/LICENSE.txt`).
@@ -116,6 +117,11 @@ orca.example.com {
 }
 ```
 
+Set `TRUST_PROXY=true` so the sign-in lockout (below) tells visitors apart by the `X-Forwarded-For`
+address your proxy adds; Caddy does this by default, and nginx needs
+`proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`. Don't set it if Orca is also reachable
+without the proxy.
+
 Whatever proxy you use must **pass the original `Host` header** (nginx: `proxy_set_header Host $host;`).
 Orca rejects cross-site form posts by comparing the browser's `Origin` with `Host`, so a proxy that
 rewrites `Host` makes every login and save fail with 403. Also raise the proxy's request-size limit
@@ -198,8 +204,24 @@ tools/               genicons.go, which redraws the app icons
 ## Security notes
 
 - Every route except `/login`, `/static/*` and `/sw.js` requires a session; photos are served through guarded routes only.
-- The session cookie is HttpOnly, SameSite=Lax and HMAC-signed. Set `COOKIE_SECURE=true` behind HTTPS.
-- Cross-site POSTs are rejected (Go's `http.CrossOriginProtection`), and a strict CSP is sent (no inline script or style).
+- Orca won't start with the example password or one under 10 characters, or with a `true`/`false`
+  setting it can't read (so a typo in `COOKIE_SECURE` can't quietly turn the Secure flag off).
+- Sign-in is rate limited: 8 wrong passwords from one visitor, or 100 from everyone, within 15 minutes
+  blocks further attempts until the oldest one ages out. While blocked, even the right password is
+  refused. Failed and blocked attempts are logged with the visitor's address.
+- The session cookie is HttpOnly, SameSite=Lax and HMAC-signed, and over HTTPS it is named
+  `__Host-sid`, which browsers only accept when it is Secure and unscoped. The signing key is derived
+  from `SESSION_SECRET` and your credentials, so changing the password signs every device out.
+  Set `COOKIE_SECURE=true` behind HTTPS; that also sends HSTS.
+- Cross-site POSTs are rejected (Go's `http.CrossOriginProtection`), and a strict CSP is sent (no inline
+  script or style), along with `X-Frame-Options`, COOP/CORP and a Permissions-Policy that switches off
+  camera, microphone and location.
+- Pages are sent `Cache-Control: no-store`, so memories aren't left in the browser's disk cache; the
+  service worker never caches HTML and clears its photo cache on sign-out.
+- Uploads are limited in size (`MAX_UPLOAD_MB`), in photos per save (40) and in how many are decoded at
+  once (2), and images over 64 megapixels are refused. Stored files are re-encoded, which strips EXIF.
+- The server has read, write and header-size limits, the data directory is created readable only by
+  its owner (`0700`), and the container runs unprivileged, read-only and with no capabilities.
 
 ## Limits
 

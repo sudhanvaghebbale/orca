@@ -1,9 +1,10 @@
+{{/* The new/edit form, shown in the dialog on the main page (or on its own page when opened directly). */}}
 {{define "main"}}
 <form class="composer" method="post" action="{{.Action}}" enctype="multipart/form-data" data-upload{{if .KeepOriginals}} data-keep-originals{{end}}>
   <header class="sheet-head">
-    <a class="textbtn l" href="{{.Cancel}}">Cancel</a>
+    <a class="textbtn" href="/" data-close>Cancel</a>
     <h1>{{.Heading}}</h1>
-    <button class="textbtn r" type="submit">{{.Submit}}</button>
+    <button class="textbtn save" type="submit">Save</button>
   </header>
   <progress max="100" value="0" hidden></progress>
   <p class="note" data-note hidden></p>

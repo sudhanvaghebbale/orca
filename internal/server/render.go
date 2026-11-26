@@ -34,7 +34,8 @@ func newRenderer(fsys fs.FS, dev bool, version string, pages ...string) (*render
 func (r *renderer) parse(page string) (*template.Template, error) {
 	funcs := template.FuncMap{
 		// asset("/static/app.js") -> "/static/app.js?v=<hash>": the URL changes whenever the file does.
-		"asset": func(path string) string { return path + "?v=" + r.version },
+		"asset":   func(path string) string { return path + "?v=" + r.version },
+		"feedURL": feedURL,
 	}
 	t, err := template.New(page).Funcs(funcs).ParseFS(r.fsys, "templates/layout.html", "templates/"+page+".html")
 	if err != nil {
@@ -63,6 +64,15 @@ func (r *renderer) get(page string) (*template.Template, error) {
 // page renders the full document for page (layout + page content).
 func (r *renderer) page(w http.ResponseWriter, status int, page string, data any) {
 	r.exec(w, status, page, "layout", data)
+}
+
+// show renders a page, or only its "main" block when htmx is loading it into the dialog.
+func (r *renderer) show(w http.ResponseWriter, req *http.Request, status int, page string, data any) {
+	if req.Header.Get("HX-Request") == "true" {
+		r.exec(w, status, page, "main", data)
+		return
+	}
+	r.page(w, status, page, data)
 }
 
 // fragment renders one named {{define}} block from page, for htmx partial swaps.

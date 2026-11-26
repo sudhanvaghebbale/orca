@@ -1,52 +1,29 @@
+{{/* A memory, shown in the dialog on the main page (or on its own page when opened directly). */}}
 {{define "main"}}
-<div class="memory">
-  <header class="post-head">
-    <span class="avatar">{{template "mark"}}</span>
-    <div class="who"><strong>{{if .Post.Location}}{{.Post.Location}}{{else}}Memory{{end}}</strong><small>{{.Post.DateLong}}</small></div>
-  </header>
+<div class="memory{{if not .Post.Photos}} solo{{end}}">
   {{if .Post.Photos}}
-    <div class="media">
-      <div class="carousel {{.Post.Aspect}}">
-        {{range .Post.Photos}}<div class="slide"><a href="/photos/{{.ID}}/full?v={{.File}}" data-lightbox><img src="/photos/{{.ID}}/full?v={{.File}}" alt="" loading="lazy" decoding="async"></a></div>{{end}}
-      </div>
-      {{if gt (len .Post.Photos) 1}}<span class="count">1/{{len .Post.Photos}}</span>{{end}}
-    </div>
+    <div class="media">{{range .Post.Photos}}<img src="/photos/{{.ID}}/full?v={{.File}}" alt="" loading="lazy" decoding="async">{{end}}</div>
   {{end}}
-  <div class="actions">
-    <div class="left">
+  <aside class="side">
+    <div class="side-head">
+      <div>
+        <h2>{{.Post.Title}}</h2>
+        <p class="date">{{.Post.DateLong}}</p>
+      </div>
+      <a class="icon-btn" href="/" data-close aria-label="Close">{{template "ic" "x"}}</a>
+    </div>
+    {{if .Post.Caption}}<p class="caption">{{.Post.Caption}}</p>{{end}}
+    {{if .Post.Tags}}<p class="tags">{{template "tags" .Post.Tags}}</p>{{end}}
+    {{if .Post.Originals}}
+      <p class="originals">Originals: {{range .Post.Originals}}<a href="/photos/{{.ID}}/original?v={{.File}}" download>Photo {{.Num}}</a> {{end}}</p>
+    {{end}}
+    <div class="side-foot">
       {{template "heart" .Post}}
-      <a class="icon-btn" href="/p/{{.Post.ID}}/edit" aria-label="Edit">{{template "ic" "pencil"}}</a>
+      <a class="btn quiet" href="/p/{{.Post.ID}}/edit" hx-get="/p/{{.Post.ID}}/edit" hx-target="#modal-body">Edit</a>
+      <form method="post" action="/p/{{.Post.ID}}/delete" hx-post="/p/{{.Post.ID}}/delete" hx-confirm="Delete this memory? This can't be undone.">
+        <button class="btn quiet danger" type="submit">Delete</button>
+      </form>
     </div>
-    {{if gt (len .Post.Photos) 1}}<div class="dots" aria-hidden="true">{{range $i, $p := .Post.Photos}}<i{{if not $i}} class="on"{{end}}></i>{{end}}</div>{{else}}<span></span>{{end}}
-    <span></span>
-  </div>
-  <div class="body">
-    {{if or .Post.Caption .Post.Tags}}<p class="caption lead">{{if .Post.Caption}}<span class="text">{{.Post.Caption}}</span>{{end}}{{template "tags" .Post.Tags}}</p>{{end}}
-    <div class="rows">
-      <div class="row"><span>Where</span><span>{{if .Post.Location}}{{.Post.Location}}{{else}}Not set{{end}}</span></div>
-      <div class="row"><span>When</span><span>{{.Post.DateShort}}</span></div>
-      {{if .Post.Photos}}<div class="row"><span>Photos</span><span>{{len .Post.Photos}}{{if .Post.Originals}} · originals kept{{end}}</span></div>{{end}}
-      {{if .Post.Originals}}
-        <div class="row"><span>Originals</span><span class="links">{{range .Post.Originals}}<a href="/photos/{{.ID}}/original?v={{.File}}" download>Photo {{.Num}}</a>{{end}}</span></div>
-      {{end}}
-    </div>
-    <form method="post" action="/p/{{.Post.ID}}/delete" hx-post="/p/{{.Post.ID}}/delete" hx-confirm="Delete this memory? This can't be undone.">
-      <button class="row danger" type="submit">Delete memory</button>
-    </form>
-  </div>
+  </aside>
 </div>
-
-<dialog id="lightbox" class="viewer" aria-label="Photo viewer">
-  <div class="v-bar">
-    <button class="icon-btn" data-lb="close" aria-label="Close">{{template "ic" "x"}}</button>
-    <span class="v-count" data-lb-count></span>
-    <span></span>
-  </div>
-  <div class="v-stage">
-    <button class="icon-btn v-prev" data-lb="prev" aria-label="Previous photo">{{template "ic" "left"}}</button>
-    <img alt="">
-    <button class="icon-btn v-next" data-lb="next" aria-label="Next photo">{{template "ic" "right"}}</button>
-  </div>
-  {{if or .Post.Caption .Post.Tags}}<p class="v-cap">{{.Post.Caption}}{{template "tags" .Post.Tags}}</p>{{end}}
-</dialog>
 {{end}}

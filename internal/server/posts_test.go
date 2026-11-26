@@ -17,10 +17,10 @@ func createPost(t *testing.T, h http.Handler, c *http.Cookie, caption, date, tag
 	t.Helper()
 	rec := do(h, "POST", "/new", postForm(caption, date, tags), withCookie(c))
 	loc := rec.Header().Get("Location")
-	if rec.Code != http.StatusSeeOther || !strings.HasPrefix(loc, "/p/") {
+	if rec.Code != http.StatusSeeOther || !strings.HasPrefix(loc, "/#m") {
 		t.Fatalf("create %q: code=%d loc=%q body=%s", caption, rec.Code, loc, rec.Body.String())
 	}
-	return loc
+	return "/p/" + strings.TrimPrefix(loc, "/#m") // the memory's own address
 }
 
 func TestPostLifecycle(t *testing.T) {
@@ -51,7 +51,7 @@ func TestPostLifecycle(t *testing.T) {
 			t.Errorf("edit form not prefilled")
 		}
 		rec = do(h, "POST", loc, postForm("Sunrise instead", "2026-11-18T06:10", "morning"), withCookie(c))
-		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != loc {
+		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/#m"+strings.TrimPrefix(loc, "/p/") {
 			t.Fatalf("update: code=%d loc=%q", rec.Code, rec.Header().Get("Location"))
 		}
 		body = do(h, "GET", loc, nil, withCookie(c)).Body.String()
@@ -127,7 +127,7 @@ func TestFeedGroupsByMonthAndPaginates(t *testing.T) {
 		createPost(t, h, c, fmt.Sprintf("nov-%02d", i), fmt.Sprintf("2026-11-%02dT09:00", i+1), "")
 	}
 
-	card := regexp.MustCompile(`<article class="post">`)
+	card := regexp.MustCompile(`<article id="m\d+" class="card">`)
 	page1 := do(h, "GET", "/", nil, withCookie(c)).Body.String()
 	if n := len(card.FindAllString(page1, -1)); n != 20 {
 		t.Fatalf("page 1 has %d cards, want 20", n)

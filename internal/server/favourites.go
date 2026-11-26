@@ -3,7 +3,6 @@ package server
 import (
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 
 	"github.com/sudhanva/orca/internal/posts"
@@ -34,7 +33,16 @@ func (s *Server) handleFavourite(w http.ResponseWriter, r *http.Request) {
 		s.r.fragment(w, http.StatusOK, "feed", "heart", posts.Post{ID: id, Favorite: on == "1"})
 		return
 	}
-	http.Redirect(w, r, backTo(r, "/p/"+strconv.FormatInt(id, 10)), http.StatusSeeOther)
+	http.Redirect(w, r, backTo(r, "/"), http.StatusSeeOther)
+}
+
+// home is the main page as the visitor last saw it, with the view and search kept. It is where a
+// save or a delete sends them back to.
+func home(r *http.Request) string {
+	if u := backTo(r, "/"); u == "/" || strings.HasPrefix(u, "/?") {
+		return u
+	}
+	return "/"
 }
 
 // backTo returns the page the request came from if it is on this site, otherwise fallback. Only the
