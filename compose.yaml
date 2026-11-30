@@ -1,10 +1,10 @@
 # Run Orca with Docker Compose:
 #
-#   cp .env.example .env     # then set APP_PASSWORD and SESSION_SECRET (openssl rand -base64 32)
 #   docker compose up -d --build
 #
-# Orca is then at http://localhost:3000. Your memories live in the "orca-data" volume, so they
-# survive rebuilds and restarts. Settings come from .env; see .env.example for what each one does.
+# Then open http://localhost:3000 and set up your account. Nothing is configured here: the account
+# and every setting live in the "orca-data" volume, encrypted where it matters, and are changed on
+# Orca's Settings page. After a restart, sign in once to unlock the library.
 
 name: orca
 
@@ -13,16 +13,10 @@ services:
     build: .
     image: orca
     restart: unless-stopped
-    env_file: .env
-    environment:
-      # Inside the container, data always lives in the volume below, whatever .env says.
-      DB_PATH: /data/photos.db
-      UPLOADS_DIR: /data/uploads
-      PORT: "3000"
     ports:
-      # Reachable from other devices on your network by default. Behind an HTTPS reverse proxy,
-      # set ORCA_BIND=127.0.0.1 in .env so only the proxy can reach it (and COOKIE_SECURE=true).
-      - "${ORCA_BIND:-0.0.0.0}:${ORCA_PORT:-3000}:3000"
+      # Reachable from other devices on your network. Behind an HTTPS reverse proxy, use
+      # "127.0.0.1:3000:3000" so only the proxy can reach it. The first number is the host port.
+      - "3000:3000"
     volumes:
       - orca-data:/data
     # Nothing here needs more than the volume and a scratch folder for large uploads.
@@ -37,7 +31,8 @@ services:
       - no-new-privileges:true
     stop_grace_period: 15s
 
-  # Imports a folder of photos. Not started with the app; run it when you need it:
+  # Imports a folder of photos. Not started with the app; run it when you need it (it asks for your
+  # Orca password to unlock the library):
   #
   #   PHOTOS_DIR=~/Pictures/2019 docker compose run --rm import -dry-run /in
   #   PHOTOS_DIR=~/Pictures/2019 docker compose run --rm import -tags "trip, 2019" /in
@@ -45,11 +40,9 @@ services:
     profiles: ["tools"]
     build: .
     image: orca
-    entrypoint: ["/orca-import"]
-    env_file: .env
-    environment:
-      DB_PATH: /data/photos.db
-      UPLOADS_DIR: /data/uploads
+    entrypoint: ["/orca-import", "-data", "/data"]
+    stdin_open: true
+    tty: true
     volumes:
       - orca-data:/data
       - ${PHOTOS_DIR:-./import}:/in:ro

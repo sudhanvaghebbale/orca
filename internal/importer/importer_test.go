@@ -50,7 +50,7 @@ type env struct {
 
 func newEnv(t *testing.T) env {
 	t.Helper()
-	d, err := db.Open(filepath.Join(t.TempDir(), "photos.db"))
+	d, err := db.Open(filepath.Join(t.TempDir(), "orca.db"), bytes.Repeat([]byte{1}, db.KeySize))
 	if err != nil {
 		t.Fatal(err)
 	}

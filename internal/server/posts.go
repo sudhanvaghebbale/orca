@@ -58,14 +58,14 @@ type formData struct {
 func (s *Server) newForm(v formValues, errMsg string) formData {
 	return formData{
 		base: base{Title: "New memory", App: true}, Heading: "New memory", Action: "/new",
-		Error: errMsg, Form: v, DateOptional: true, KeepOriginals: s.cfg.KeepOriginals,
+		Error: errMsg, Form: v, DateOptional: true, KeepOriginals: s.cfg().KeepOriginals,
 	}
 }
 
 func (s *Server) editForm(p posts.Post, v formValues, errMsg string) formData {
 	return formData{
 		base: base{Title: "Edit memory", App: true}, Heading: "Edit memory", Action: "/p/" + strconv.FormatInt(p.ID, 10),
-		Error: errMsg, Form: v, Photos: p.Photos, KeepOriginals: s.cfg.KeepOriginals,
+		Error: errMsg, Form: v, Photos: p.Photos, KeepOriginals: s.cfg().KeepOriginals,
 	}
 }
 
@@ -91,12 +91,13 @@ type submission struct {
 }
 
 func (s *Server) readSubmission(w http.ResponseWriter, r *http.Request) (submission, bool) {
-	r.Body = http.MaxBytesReader(w, r.Body, int64(s.cfg.MaxUploadMB)<<20)
+	limitMB := s.cfg().MaxUploadMB
+	r.Body = http.MaxBytesReader(w, r.Body, int64(limitMB)<<20)
 	// Plain urlencoded forms are fine too; net/http removes multipart temp files after the handler.
 	if err := r.ParseMultipartForm(formMemory); err != nil && !errors.Is(err, http.ErrNotMultipart) {
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {
-			httpError(w, r, http.StatusRequestEntityTooLarge, fmt.Sprintf("That is more than the %d MB upload limit.", s.cfg.MaxUploadMB))
+			httpError(w, r, http.StatusRequestEntityTooLarge, fmt.Sprintf("That is more than the %d MB upload limit.", limitMB))
 		} else {
 			httpError(w, r, http.StatusBadRequest, "Couldn't read the form.")
 		}
@@ -182,7 +183,7 @@ func (s *Server) ingestOne(ctx context.Context, fh, exif *multipart.FileHeader) 
 			return photos.Saved{}, err
 		}
 		defer f.Close()
-		return s.store.IngestVideo(ctx, f, s.cfg.ThumbSize)
+		return s.store.IngestVideo(ctx, f, s.cfg().ThumbSize)
 	}
 	data, err := readPart(fh)
 	if err != nil {
@@ -192,7 +193,8 @@ func (s *Server) ingestOne(ctx context.Context, fh, exif *multipart.FileHeader) 
 	if exif != nil && exif.Size > 0 {
 		exifData, _ = readPart(exif)
 	}
-	return s.store.Ingest(data, exifData, s.cfg.KeepOriginals, s.cfg.ThumbSize)
+	cfg := s.cfg()
+	return s.store.Ingest(data, exifData, cfg.KeepOriginals, cfg.ThumbSize)
 }
 
 func readPart(fh *multipart.FileHeader) ([]byte, error) {

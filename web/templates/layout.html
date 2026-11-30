@@ -38,6 +38,7 @@
         <a href="{{feedURL .Query true ""}}" aria-label="Grid view"{{if .Grid}} aria-current="page"{{end}}>{{template "ic" "grid"}}</a>
       </nav>
       <a class="btn" href="/new" hx-get="/new" hx-target="#modal-body">{{template "ic" "plus"}}<span>New memory</span></a>
+      <a class="icon-btn" href="/settings" hx-get="/settings" hx-target="#modal-body" aria-label="Settings">{{template "ic" "settings"}}</a>
       <form method="post" action="/logout"><button class="icon-btn" type="submit" aria-label="Log out">{{template "ic" "logout"}}</button></form>
     </div>
   </div>
@@ -71,6 +72,7 @@
   <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0C18.5 15.4 12 21 12 21z"/><circle cx="12" cy="10" r="2.3"/></symbol>
   <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></symbol>
   <symbol id="i-hash" viewBox="0 0 24 24"><path d="M9 4 7 20M17 4l-2 16M4 9h16M3.5 15h16"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2.2"/><circle cx="8" cy="17" r="2.2"/></symbol>
   <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2.2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
 </svg>
 {{end}}

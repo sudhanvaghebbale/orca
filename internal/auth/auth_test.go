@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -8,143 +9,143 @@ import (
 	"time"
 )
 
+func plainHTTP(*http.Request) bool { return false }
+func viaTLS(r *http.Request) bool  { return r.TLS != nil }
+func hour() time.Duration          { return time.Hour }
+func key(b byte) []byte            { return bytes.Repeat([]byte{b}, 32) }
+
 func newManager() *Manager {
-	return New("me", "pw", []byte(strings.Repeat("s", 32)), time.Hour, false)
+	m := New(hour, plainHTTP)
+	m.SetKey(key('s'))
+	return m
 }
 
-func TestCheckCredentials(t *testing.T) {
-	m := newManager()
-	cases := []struct {
-		user, pass string
-		want       bool
-	}{
-		{"me", "pw", true},
-		{"me", "wrong", false},
-		{"other", "pw", false},
-		{"", "", false},
+func issue(t *testing.T, m *Manager, r *http.Request) *http.Cookie {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	m.Issue(rec, r)
+	cs := rec.Result().Cookies()
+	if len(cs) != 1 {
+		t.Fatalf("issued %d cookies", len(cs))
 	}
-	for _, c := range cases {
-		if got := m.CheckCredentials(c.user, c.pass); got != c.want {
-			t.Errorf("CheckCredentials(%q, %q) = %v, want %v", c.user, c.pass, got, c.want)
-		}
-	}
+	return cs[0]
 }
 
 func TestTokenValidTamperedExpired(t *testing.T) {
 	m := newManager()
-	tok := m.token()
+	tok, _ := m.token()
 	if !m.validToken(tok) {
 		t.Fatal("fresh token should be valid")
 	}
-
-	// Tampered signature.
 	if m.validToken(tok[:len(tok)-2] + "xx") {
 		t.Error("tampered signature accepted")
 	}
-	// Extending the expiry without re-signing.
 	_, sig, _ := strings.Cut(tok, ".")
 	if m.validToken("99999999999999." + sig) {
 		t.Error("forged expiry accepted")
 	}
-	// Signed by a different secret.
-	other := New("me", "pw", []byte(strings.Repeat("z", 32)), time.Hour, false)
-	if m.validToken(other.token()) {
-		t.Error("token from another secret accepted")
+	other := New(hour, plainHTTP)
+	other.SetKey(key('z'))
+	if otherTok, _ := other.token(); m.validToken(otherTok) {
+		t.Error("token from another key accepted")
 	}
-	// Garbage.
 	for _, bad := range []string{"", "nodot", ".", "a.b"} {
 		if m.validToken(bad) {
 			t.Errorf("garbage %q accepted", bad)
 		}
 	}
-	// Expired.
 	m.now = func() time.Time { return time.Now().Add(2 * time.Hour) }
 	if m.validToken(tok) {
 		t.Error("expired token accepted")
 	}
 }
 
-func TestIssueSetsHardenedCookie(t *testing.T) {
-	m := New("me", "pw", []byte(strings.Repeat("s", 32)), 90*24*time.Hour, true)
+func TestNothingIsValidWithoutAKey(t *testing.T) {
+	m := New(hour, plainHTTP)
+	if _, ok := m.token(); ok {
+		t.Error("token minted without a key")
+	}
 	rec := httptest.NewRecorder()
-	m.Issue(rec)
-	c := rec.Result().Cookies()[0]
+	m.Issue(rec, httptest.NewRequest("GET", "/", nil))
+	if len(rec.Result().Cookies()) != 0 {
+		t.Error("cookie issued without a key")
+	}
+	req := httptest.NewRequest("GET", "/", nil)
+	req.AddCookie(&http.Cookie{Name: CookieName, Value: "99999999999999."})
+	if m.Valid(req) {
+		t.Error("empty signature accepted while locked")
+	}
+}
+
+func TestNewKeyEndsSessions(t *testing.T) {
+	m := newManager()
+	c := issue(t, m, httptest.NewRequest("GET", "/", nil))
+	m.SetKey(key('n'))
+	req := httptest.NewRequest("GET", "/", nil)
+	req.AddCookie(c)
+	if m.Valid(req) {
+		t.Error("a session survived a key change")
+	}
+}
+
+func TestHTTPSCookieIsHardened(t *testing.T) {
+	m := New(func() time.Duration { return 90 * 24 * time.Hour }, viaTLS)
+	m.SetKey(key('s'))
+	r := httptest.NewRequest("GET", "https://orca.example/", nil)
+	c := issue(t, m, r)
 	if c.Name != "__Host-sid" || !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteLaxMode || c.Path != "/" {
 		t.Errorf("cookie not hardened: %+v", c)
 	}
 	if c.MaxAge != 90*24*3600 {
 		t.Errorf("MaxAge = %d", c.MaxAge)
 	}
-
-	// The issued cookie round-trips through Valid.
-	req := httptest.NewRequest("GET", "/", nil)
+	req := httptest.NewRequest("GET", "https://orca.example/", nil)
 	req.AddCookie(c)
 	if !m.Valid(req) {
 		t.Error("issued cookie not valid")
 	}
-}
-
-func TestRequireRedirects(t *testing.T) {
-	m := newManager()
-	ok := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("secret")) })
-	h := m.Require(ok)
-
-	// Plain navigation: 303 to /login.
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login" {
-		t.Errorf("plain: code=%d loc=%q", rec.Code, rec.Header().Get("Location"))
-	}
-
-	// htmx: HX-Redirect, and the body must not leak.
-	req := httptest.NewRequest("GET", "/", nil)
-	req.Header.Set("HX-Request", "true")
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	if rec.Header().Get("HX-Redirect") != "/login" || strings.Contains(rec.Body.String(), "secret") {
-		t.Errorf("htmx: hx-redirect=%q body=%q", rec.Header().Get("HX-Redirect"), rec.Body.String())
-	}
-
-	// Tampered cookie is rejected.
-	req = httptest.NewRequest("GET", "/", nil)
-	req.AddCookie(&http.Cookie{Name: CookieName, Value: "123.forged"})
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusSeeOther {
-		t.Errorf("tampered cookie: code=%d", rec.Code)
-	}
-
-	// Valid cookie passes through.
-	rec = httptest.NewRecorder()
-	m.Issue(rec)
-	req = httptest.NewRequest("GET", "/", nil)
-	req.AddCookie(rec.Result().Cookies()[0])
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	if rec.Code != 200 || rec.Body.String() != "secret" {
-		t.Errorf("valid: code=%d body=%q", rec.Code, rec.Body.String())
+	// The same cookie name over plain HTTP isn't looked at.
+	plain := httptest.NewRequest("GET", "http://orca.example/", nil)
+	plain.AddCookie(c)
+	if m.Valid(plain) {
+		t.Error("__Host- cookie accepted over plain HTTP")
 	}
 }
 
 func TestPlainHTTPCookieHasNoHostPrefix(t *testing.T) {
-	rec := httptest.NewRecorder()
-	newManager().Issue(rec) // secure=false, e.g. local development over http
-	if name := rec.Result().Cookies()[0].Name; name != "sid" {
-		t.Errorf("cookie name = %q, want sid (the __Host- prefix needs Secure)", name)
+	c := issue(t, newManager(), httptest.NewRequest("GET", "/", nil))
+	if c.Name != "sid" || c.Secure {
+		t.Errorf("cookie = %+v, want plain sid (the __Host- prefix needs Secure)", c)
 	}
 }
 
-func TestChangingCredentialsEndsSessions(t *testing.T) {
-	secret := []byte(strings.Repeat("s", 32))
-	old := New("me", "old-password", secret, time.Hour, false)
-	tok := old.token()
-	if !old.validToken(tok) {
-		t.Fatal("token should be valid for the manager that issued it")
+func TestTTLIsReadAtIssue(t *testing.T) {
+	ttl := time.Hour
+	m := New(func() time.Duration { return ttl }, plainHTTP)
+	m.SetKey(key('s'))
+	ttl = 48 * time.Hour
+	if c := issue(t, m, httptest.NewRequest("GET", "/", nil)); c.MaxAge != 48*3600 {
+		t.Errorf("MaxAge = %d", c.MaxAge)
 	}
-	if New("me", "new-password", secret, time.Hour, false).validToken(tok) {
-		t.Error("a session survived a password change")
+}
+
+func TestClearAndRedirect(t *testing.T) {
+	rec := httptest.NewRecorder()
+	newManager().Clear(rec, httptest.NewRequest("GET", "/", nil))
+	if c := rec.Result().Cookies()[0]; c.Name != CookieName || c.MaxAge >= 0 {
+		t.Errorf("clear: %+v", c)
 	}
-	if New("someone", "old-password", secret, time.Hour, false).validToken(tok) {
-		t.Error("a session survived a username change")
+
+	rec = httptest.NewRecorder()
+	Redirect(rec, httptest.NewRequest("GET", "/", nil), "/login")
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login" {
+		t.Errorf("plain: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	req := httptest.NewRequest("GET", "/", nil)
+	req.Header.Set("HX-Request", "true")
+	rec = httptest.NewRecorder()
+	Redirect(rec, req, "/login")
+	if rec.Code != http.StatusNoContent || rec.Header().Get("HX-Redirect") != "/login" {
+		t.Errorf("htmx: %d %q", rec.Code, rec.Header().Get("HX-Redirect"))
 	}
 }

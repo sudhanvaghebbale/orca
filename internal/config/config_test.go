@@ -5,126 +5,80 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
-func setEnv(t *testing.T, kv map[string]string) {
-	t.Helper()
-	for _, k := range []string{"APP_USERNAME", "APP_PASSWORD", "SESSION_SECRET", "SESSION_DAYS", "THUMB_SIZE", "COOKIE_SECURE", "TRUST_PROXY", "KEEP_ORIGINALS", "PORT"} {
-		t.Setenv(k, "")
-	}
-	for k, v := range kv {
-		t.Setenv(k, v)
-	}
-}
-
-func TestLoadValid(t *testing.T) {
-	setEnv(t, map[string]string{
-		"APP_USERNAME":   "me",
-		"APP_PASSWORD":   "a-long-password",
-		"SESSION_SECRET": strings.Repeat("x", 32),
-		"SESSION_DAYS":   "2",
-	})
-	c, err := Load()
+func TestOpenWithoutFileUsesDefaults(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	st, err := Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.SessionTTL != 48*time.Hour {
-		t.Errorf("ttl = %v", c.SessionTTL)
+	if st.Get() != Defaults() {
+		t.Errorf("got %+v, want defaults", st.Get())
 	}
-	if c.Port != "3000" || c.ThumbSize != 800 || c.CookieSecure {
-		t.Errorf("unexpected defaults: %+v", c)
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Error("opening wrote a file before anything was changed")
 	}
-}
-
-func TestLoadRejectsMissingAndShort(t *testing.T) {
-	setEnv(t, nil)
-	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "missing APP_USERNAME") {
-		t.Fatalf("want missing-var error, got %v", err)
-	}
-
-	setEnv(t, map[string]string{"APP_USERNAME": "me", "APP_PASSWORD": "a-long-password", "SESSION_SECRET": "short"})
-	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "at least 32") {
-		t.Fatalf("want short-secret error, got %v", err)
-	}
-
-	setEnv(t, map[string]string{"APP_USERNAME": "me", "APP_PASSWORD": "a-long-password", "SESSION_SECRET": strings.Repeat("x", 32), "SESSION_DAYS": "abc"})
-	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "SESSION_DAYS") {
-		t.Fatalf("want bad-int error, got %v", err)
+	if !Defaults().LANOnly {
+		t.Error("a new install must only answer the home network")
 	}
 }
 
-func TestLoadDotEnvDoesNotOverride(t *testing.T) {
-	p := filepath.Join(t.TempDir(), ".env")
-	body := "# comment\nFOO_ORCA=from-file\nBAR_ORCA=\"quoted value\"\nBAZ_ORCA=file\n"
-	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+func TestSetPersistsAndReloads(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	st, _ := Open(path)
+	want := Defaults()
+	want.ThumbSize = 640
+	want.KeepOriginals = true
+	want.LANOnly = false
+	if err := st.Set(want); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("BAZ_ORCA", "from-env")
-	os.Unsetenv("FOO_ORCA")
-	os.Unsetenv("BAR_ORCA")
-	t.Cleanup(func() { os.Unsetenv("FOO_ORCA"); os.Unsetenv("BAR_ORCA") })
-
-	if err := LoadDotEnv(p); err != nil {
-		t.Fatal(err)
+	if st.Get() != want {
+		t.Errorf("current = %+v", st.Get())
 	}
-	if os.Getenv("FOO_ORCA") != "from-file" || os.Getenv("BAR_ORCA") != "quoted value" || os.Getenv("BAZ_ORCA") != "from-env" {
-		t.Errorf("got FOO=%q BAR=%q BAZ=%q", os.Getenv("FOO_ORCA"), os.Getenv("BAR_ORCA"), os.Getenv("BAZ_ORCA"))
+	again, err := Open(path)
+	if err != nil || again.Get() != want {
+		t.Fatalf("reloaded = %+v, %v", again.Get(), err)
 	}
-	if err := LoadDotEnv(filepath.Join(t.TempDir(), "missing")); err != nil {
-		t.Errorf("missing file should be fine: %v", err)
+	if info, _ := os.Stat(path); info.Mode().Perm() != 0o600 {
+		t.Errorf("mode = %v", info.Mode().Perm())
 	}
 }
 
-func TestLoadStorageNeedsNoCredentials(t *testing.T) {
-	setEnv(t, nil) // no login settings at all
-	t.Setenv("UPLOADS_DIR", "/tmp/somewhere")
-	c, err := LoadStorage()
-	if err != nil {
-		t.Fatalf("LoadStorage: %v", err)
-	}
-	if c.UploadsDir != "/tmp/somewhere" || c.ThumbSize != 800 || c.DBPath != "./data/photos.db" {
-		t.Errorf("unexpected: %+v", c)
-	}
-
-	t.Setenv("THUMB_SIZE", "huge")
-	if _, err := LoadStorage(); err == nil || !strings.Contains(err.Error(), "THUMB_SIZE") {
-		t.Errorf("bad value accepted: %v", err)
-	}
-}
-
-func TestLoadRejectsWeakPasswords(t *testing.T) {
-	for pw, want := range map[string]string{
-		"change-me": "example value",
-		"short":     "at least 10",
+func TestSetRejectsOutOfRange(t *testing.T) {
+	st := Memory(Defaults())
+	for name, s := range map[string]Settings{
+		"session": {SessionDays: 0, ThumbSize: 800, MaxUploadMB: 300},
+		"thumb":   {SessionDays: 1, ThumbSize: 50, MaxUploadMB: 300},
+		"upload":  {SessionDays: 1, ThumbSize: 800, MaxUploadMB: 0},
 	} {
-		setEnv(t, map[string]string{"APP_USERNAME": "me", "APP_PASSWORD": pw, "SESSION_SECRET": strings.Repeat("x", 32)})
-		if _, err := Load(); err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("password %q: want error containing %q, got %v", pw, want, err)
+		if err := st.Set(s); err == nil {
+			t.Errorf("%s: accepted %+v", name, s)
 		}
+	}
+	if st.Get() != Defaults() {
+		t.Error("a rejected change was applied")
 	}
 }
 
-func TestBooleansAreStrict(t *testing.T) {
-	base := map[string]string{"APP_USERNAME": "me", "APP_PASSWORD": "a-long-password", "SESSION_SECRET": strings.Repeat("x", 32)}
-	for v, want := range map[string]bool{"true": true, "TRUE": true, "True": true, "1": true, "yes": true, "false": false, "0": false} {
-		env := map[string]string{"COOKIE_SECURE": v}
-		for k, x := range base {
-			env[k] = x
-		}
-		setEnv(t, env)
-		c, err := Load()
-		if err != nil || c.CookieSecure != want {
-			t.Errorf("COOKIE_SECURE=%q: got %v, %v; want %v", v, c, err, want)
-		}
+func TestOpenKeepsDefaultsForMissingFieldsAndRejectsDamage(t *testing.T) {
+	dir := t.TempDir()
+	partial := filepath.Join(dir, "partial.json")
+	os.WriteFile(partial, []byte(`{"thumb_size": 400}`), 0o600)
+	st, err := Open(partial)
+	if err != nil || st.Get().ThumbSize != 400 || st.Get().SessionDays != Defaults().SessionDays || !st.Get().LANOnly {
+		t.Errorf("partial: %+v, %v", st.Get(), err)
 	}
-	// A typo must fail loudly, never silently disable the Secure flag.
-	env := map[string]string{"COOKIE_SECURE": "ture"}
-	for k, x := range base {
-		env[k] = x
+
+	broken := filepath.Join(dir, "broken.json")
+	os.WriteFile(broken, []byte(`{nope`), 0o600)
+	if _, err := Open(broken); err == nil || !strings.Contains(err.Error(), "damaged") {
+		t.Errorf("broken: %v", err)
 	}
-	setEnv(t, env)
-	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "COOKIE_SECURE must be true or false") {
-		t.Errorf("want strict-bool error, got %v", err)
+	bad := filepath.Join(dir, "bad.json")
+	os.WriteFile(bad, []byte(`{"thumb_size": 1}`), 0o600)
+	if _, err := Open(bad); err == nil {
+		t.Error("out-of-range file accepted")
 	}
 }

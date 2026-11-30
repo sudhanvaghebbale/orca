@@ -14,8 +14,8 @@ RUN apk add --no-cache ffmpeg && adduser -D -u 65532 nonroot
 COPY --from=build /out/orca /out/orca-import /
 # The data directory is created owned by the unprivileged user, so a fresh named volume is writable.
 COPY --from=build --chown=nonroot:nonroot /out/data /data
-ENV DB_PATH=/data/photos.db UPLOADS_DIR=/data/uploads PORT=3000
 VOLUME /data
 EXPOSE 3000
 USER nonroot
-ENTRYPOINT ["/orca"]
+# No configuration goes in here: the account and settings are created in the browser and kept in /data.
+ENTRYPOINT ["/orca", "-data", "/data", "-addr", ":3000"]

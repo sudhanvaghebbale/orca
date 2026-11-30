@@ -1,7 +1,7 @@
 {{define "main"}}
 <main class="signin">
   <h1 class="brand">Orca</h1>
-  <p class="tagline">Your private memories.</p>
+  <p class="tagline">{{if .Locked}}Your memories are encrypted. Sign in to unlock them.{{else}}Your private memories.{{end}}</p>
   {{template "login_form" .}}
   <p class="fine">{{template "ic" "lock"}}Private. Only you can see this.</p>
 </main>

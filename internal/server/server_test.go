@@ -7,28 +7,24 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/sudhanva/orca/internal/auth"
 	"github.com/sudhanva/orca/internal/config"
-	"github.com/sudhanva/orca/internal/db"
+	"github.com/sudhanva/orca/internal/library"
 	"github.com/sudhanva/orca/internal/photos"
 	"github.com/sudhanva/orca/web"
 )
 
-func testConfig(uploads string) *config.Config {
-	return &config.Config{
-		Username:      "me",
-		Password:      "pw",
-		SessionSecret: []byte(strings.Repeat("s", 32)),
-		SessionTTL:    time.Hour,
-		ThumbSize:     200,
-		MaxUploadMB:   10,
-		UploadsDir:    uploads,
-	}
+const (
+	testPassword = "test password 1"
+	// Real installs use 600,000 PBKDF2 rounds; tests don't need to wait for them.
+	testIterations = 1000
+)
+
+func testSettings() config.Settings {
+	return config.Settings{SessionDays: 1, ThumbSize: 200, MaxUploadMB: 10}
 }
 
 // newTestServer builds the real handler. dev=true reads ./web from disk, dev=false uses the
@@ -40,43 +36,60 @@ func newTestServer(t *testing.T, dev bool) http.Handler {
 // testEnv exposes what tests need to look behind the HTTP interface.
 type testEnv struct {
 	h       http.Handler
+	s       *Server
 	db      *sql.DB
+	paths   config.Paths
 	uploads string
 }
 
-// newTestEnv lets a test adjust the config and returns the database and uploads directory too.
-func newTestEnv(t *testing.T, dev bool, tweak func(*config.Config)) testEnv {
+// newTestEnv returns a server whose library is set up (user "me", testPassword) and unlocked, as
+// after a first sign-in. tweak adjusts the settings.
+func newTestEnv(t *testing.T, dev bool, tweak func(*config.Settings)) testEnv {
 	t.Helper()
-	uploads := filepath.Join(t.TempDir(), "uploads")
-	cfg := testConfig(uploads)
-	if tweak != nil {
-		tweak(cfg)
-	}
-	store, err := photos.NewStore(uploads)
+	e := newBareEnv(t, dev, tweak)
+	lib, err := library.Setup(e.paths, "me", testPassword, testIterations)
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := db.Open(filepath.Join(t.TempDir(), "photos.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { d.Close() })
+	e.s.mu.Lock()
+	e.s.adopt(lib)
+	e.s.mu.Unlock()
+	e.db = lib.DB
+	return e
+}
 
+// newBareEnv returns a server over an empty data folder: no library yet.
+func newBareEnv(t *testing.T, dev bool, tweak func(*config.Settings)) testEnv {
+	t.Helper()
+	return newEnvAt(t, config.Paths{Dir: t.TempDir()}, dev, tweak)
+}
+
+// newEnvAt starts a server over an existing data folder, as after a restart.
+func newEnvAt(t *testing.T, paths config.Paths, dev bool, tweak func(*config.Settings)) testEnv {
+	t.Helper()
+	settings := testSettings()
+	if tweak != nil {
+		tweak(&settings)
+	}
+	store, err := photos.NewStore(paths.Uploads())
+	if err != nil {
+		t.Fatal(err)
+	}
 	var assets fs.FS = web.FS
 	if dev {
 		assets = os.DirFS("../../web")
 	}
-	am := auth.New(cfg.Username, cfg.Password, cfg.SessionSecret, cfg.SessionTTL, false)
-	s, err := New(cfg, d, store, am, assets, dev)
+	s, err := New(Options{Paths: paths, Settings: config.Memory(settings), Store: store, Assets: assets, Dev: dev, Iterations: testIterations})
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { s.Close() })
 	s.loginFailDelay = 0
 	h, err := s.Handler()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return testEnv{h: h, db: d, uploads: uploads}
+	return testEnv{h: h, s: s, paths: paths, uploads: paths.Uploads()}
 }
 
 func do(h http.Handler, method, target string, form url.Values, mutate ...func(*http.Request)) *httptest.ResponseRecorder {
@@ -99,7 +112,7 @@ func htmx(r *http.Request) { r.Header.Set("HX-Request", "true") }
 
 func loginCookie(t *testing.T, h http.Handler) *http.Cookie {
 	t.Helper()
-	rec := do(h, "POST", "/login", url.Values{"username": {"me"}, "password": {"pw"}})
+	rec := do(h, "POST", "/login", url.Values{"username": {"me"}, "password": {testPassword}})
 	for _, c := range rec.Result().Cookies() {
 		if c.Name == auth.CookieName {
 			return c
@@ -183,7 +196,7 @@ func TestLoginPageAndFailure(t *testing.T) {
 
 func TestLoginLogoutFlow(t *testing.T) {
 	forBothAssetSources(t, func(t *testing.T, h http.Handler) {
-		rec := do(h, "POST", "/login", url.Values{"username": {"me"}, "password": {"pw"}})
+		rec := do(h, "POST", "/login", url.Values{"username": {"me"}, "password": {testPassword}})
 		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/" {
 			t.Fatalf("login: code=%d loc=%q", rec.Code, rec.Header().Get("Location"))
 		}
@@ -220,7 +233,7 @@ func TestLoginLogoutFlow(t *testing.T) {
 
 func TestHTMXLoginSuccessRedirects(t *testing.T) {
 	h := newTestServer(t, false)
-	rec := do(h, "POST", "/login", url.Values{"username": {"me"}, "password": {"pw"}}, htmx)
+	rec := do(h, "POST", "/login", url.Values{"username": {"me"}, "password": {testPassword}}, htmx)
 	if rec.Code != http.StatusNoContent || rec.Header().Get("HX-Redirect") != "/" || len(rec.Result().Cookies()) == 0 {
 		t.Errorf("code=%d hx-redirect=%q cookies=%d", rec.Code, rec.Header().Get("HX-Redirect"), len(rec.Result().Cookies()))
 	}
@@ -228,7 +241,7 @@ func TestHTMXLoginSuccessRedirects(t *testing.T) {
 
 func TestCrossOriginPostsRejected(t *testing.T) {
 	h := newTestServer(t, false)
-	form := url.Values{"username": {"me"}, "password": {"pw"}}
+	form := url.Values{"username": {"me"}, "password": {testPassword}}
 
 	for name, mutate := range map[string]func(*http.Request){
 		"evil Origin":          func(r *http.Request) { r.Header.Set("Origin", "https://evil.example") },

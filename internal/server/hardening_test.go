@@ -29,15 +29,51 @@ func TestSecurityHeadersOnEveryResponse(t *testing.T) {
 			t.Errorf("%s: CSP or Permissions-Policy missing", path)
 		}
 		if rec.Header().Get("Strict-Transport-Security") != "" {
-			t.Errorf("%s: HSTS sent although COOKIE_SECURE is off", path)
+			t.Errorf("%s: HSTS sent over plain HTTP", path)
 		}
 	}
 }
 
 func TestHSTSOnlyWithHTTPS(t *testing.T) {
-	e := newTestEnv(t, false, func(c *config.Config) { c.CookieSecure = true })
-	if got := do(e.h, "GET", "/login", nil).Header().Get("Strict-Transport-Security"); !strings.HasPrefix(got, "max-age=") {
-		t.Errorf("HSTS = %q", got)
+	e := newTestEnv(t, false, nil)
+	hsts := func(r *http.Request) string {
+		rec := httptest.NewRecorder()
+		e.h.ServeHTTP(rec, r)
+		return rec.Header().Get("Strict-Transport-Security")
+	}
+	if got := hsts(httptest.NewRequest("GET", "https://orca.example/login", nil)); !strings.HasPrefix(got, "max-age=") {
+		t.Errorf("HTTPS: HSTS = %q", got)
+	}
+	// X-Forwarded-Proto counts only from a trusted proxy.
+	forwarded := httptest.NewRequest("GET", "/login", nil)
+	forwarded.Header.Set("X-Forwarded-Proto", "https")
+	if got := hsts(forwarded); got != "" {
+		t.Errorf("untrusted X-Forwarded-Proto: HSTS = %q", got)
+	}
+	trusted := newTestEnv(t, false, func(c *config.Settings) { c.TrustProxy = true })
+	rec := httptest.NewRecorder()
+	trusted.h.ServeHTTP(rec, forwarded)
+	if got := rec.Header().Get("Strict-Transport-Security"); !strings.HasPrefix(got, "max-age=") {
+		t.Errorf("trusted X-Forwarded-Proto: HSTS = %q", got)
+	}
+}
+
+func TestHTTPSSignInGetsHardenedCookie(t *testing.T) {
+	e := newTestEnv(t, false, nil)
+	req := httptest.NewRequest("POST", "https://orca.example/login", strings.NewReader(url.Values{"username": {"me"}, "password": {testPassword}}.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	e.h.ServeHTTP(rec, req)
+	cs := rec.Result().Cookies()
+	if len(cs) != 1 || cs[0].Name != "__Host-sid" || !cs[0].Secure {
+		t.Fatalf("cookies = %+v", cs)
+	}
+	home := httptest.NewRequest("GET", "https://orca.example/", nil)
+	home.AddCookie(cs[0])
+	rec = httptest.NewRecorder()
+	e.h.ServeHTTP(rec, home)
+	if rec.Code != 200 {
+		t.Errorf("home over HTTPS: %d", rec.Code)
 	}
 }
 
@@ -78,19 +114,19 @@ func TestLoginLockout(t *testing.T) {
 	}
 
 	// Locked out: even the right password is refused, and the client is told when to retry.
-	rec := do(h, "POST", "/login", url.Values{"username": {"me"}, "password": {"pw"}}, from("203.0.113.9:5001"))
+	rec := do(h, "POST", "/login", url.Values{"username": {"me"}, "password": {testPassword}}, from("203.0.113.9:5001"))
 	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" ||
 		!strings.Contains(rec.Body.String(), "Too many failed attempts") || len(rec.Result().Cookies()) != 0 {
 		t.Fatalf("locked out: code=%d retry=%q cookies=%d", rec.Code, rec.Header().Get("Retry-After"), len(rec.Result().Cookies()))
 	}
 	// htmx swaps only 2xx, so the message arrives as a 200 fragment.
-	rec = do(h, "POST", "/login", url.Values{"username": {"me"}, "password": {"pw"}}, from("203.0.113.9:5002"), htmx)
+	rec = do(h, "POST", "/login", url.Values{"username": {"me"}, "password": {testPassword}}, from("203.0.113.9:5002"), htmx)
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "Too many failed attempts") {
 		t.Errorf("htmx lockout: code=%d", rec.Code)
 	}
 
 	// A different client is unaffected.
-	if rec := do(h, "POST", "/login", url.Values{"username": {"me"}, "password": {"pw"}}, from("198.51.100.4:5000")); rec.Code != http.StatusSeeOther {
+	if rec := do(h, "POST", "/login", url.Values{"username": {"me"}, "password": {testPassword}}, from("198.51.100.4:5000")); rec.Code != http.StatusSeeOther {
 		t.Errorf("other client: code %d, want 303", rec.Code)
 	}
 }
@@ -111,7 +147,7 @@ func TestLoginLockoutUsesForwardedAddressOnlyWhenTrusted(t *testing.T) {
 
 	// Trusted: the proxy-appended (last) address is the client. A client can't dodge the limit by
 	// inventing earlier entries.
-	trusted := newTestEnv(t, false, func(c *config.Config) { c.TrustProxy = true })
+	trusted := newTestEnv(t, false, func(c *config.Settings) { c.TrustProxy = true })
 	if code := attempts(trusted.h, func(i int) string { return "spoofed-" + string(rune('a'+i)) + ", 192.0.2.7" }); code != http.StatusTooManyRequests {
 		t.Errorf("trusted proxy: code %d, want 429", code)
 	}
@@ -137,7 +173,7 @@ func TestTooManyPhotosInOneRequest(t *testing.T) {
 }
 
 func TestLANOnly(t *testing.T) {
-	env := newTestEnv(t, false, func(c *config.Config) { c.LANOnly = true })
+	env := newTestEnv(t, false, func(c *config.Settings) { c.LANOnly = true })
 	for remote, want := range map[string]int{
 		"192.168.1.20:5000": http.StatusOK,
 		"10.0.0.5:5000":     http.StatusOK,

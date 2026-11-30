@@ -1,176 +1,133 @@
-// Package config reads Orca's settings from the environment (optionally seeded from a .env file).
+// Package config holds where Orca keeps its files and the settings changed on the Settings page.
+//
+// There are no environment variables or .env files. The only things given on the command line are
+// the data folder and the listen address; everything else lives in <data>/settings.json, written by
+// the app. None of it is secret: the login lives in the vault and the memories in the encrypted
+// database.
 package config
 
 import (
-	"bufio"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"strconv"
-	"strings"
-	"time"
-	"unicode/utf8"
+	"path/filepath"
+	"sync"
+
+	"github.com/sudhanva/orca/internal/fsutil"
 )
 
-const (
-	placeholderPassword = "change-me" // the value in .env.example
-	minPasswordLen      = 10
-)
+// Paths names everything Orca keeps in its data folder.
+type Paths struct{ Dir string }
 
-type Config struct {
-	Username      string
-	Password      string
-	SessionSecret []byte
-	SessionTTL    time.Duration
-	CookieSecure  bool
-	// TrustProxy makes the sign-in rate limit identify clients by the X-Forwarded-For header that a
-	// reverse proxy in front of Orca adds, instead of by the proxy's own address.
-	TrustProxy bool
+func (p Paths) DB() string       { return filepath.Join(p.Dir, "orca.db") }
+func (p Paths) Vault() string    { return filepath.Join(p.Dir, "orca.key") }
+func (p Paths) Settings() string { return filepath.Join(p.Dir, "settings.json") }
+func (p Paths) Uploads() string  { return filepath.Join(p.Dir, "uploads") }
+
+// LegacyDB is where versions before encryption kept their (unencrypted) database. Setup encrypts
+// it into DB() and deletes it.
+func (p Paths) LegacyDB() string { return filepath.Join(p.Dir, "photos.db") }
+
+// Settings are the preferences on the Settings page.
+type Settings struct {
+	// SessionDays is how long a sign-in lasts.
+	SessionDays int `json:"session_days"`
+	// KeepOriginals uploads and keeps each photo's untouched original; otherwise the browser
+	// shrinks photos before uploading.
+	KeepOriginals bool `json:"keep_originals"`
+	// ThumbSize is the long edge of thumbnails, in pixels.
+	ThumbSize int `json:"thumb_size"`
+	// MaxUploadMB caps one upload request.
+	MaxUploadMB int `json:"max_upload_mb"`
 	// LANOnly refuses any request whose connecting address isn't on a private network (home Wi-Fi,
 	// loopback, Docker), so Orca stays unreachable from the internet even if a port is forwarded.
-	LANOnly bool
-
-	KeepOriginals bool
-	ThumbSize     int
-	MaxUploadMB   int
-
-	DBPath     string
-	UploadsDir string
-	Port       string
+	LANOnly bool `json:"lan_only"`
+	// TrustProxy makes Orca believe the X-Forwarded-For and X-Forwarded-Proto headers that a
+	// reverse proxy in front of it adds: for the sign-in rate limit, and to know the visitor is on
+	// HTTPS (which makes the session cookie Secure).
+	TrustProxy bool `json:"trust_proxy"`
 }
 
-// LoadDotEnv sets variables from a .env file without overriding ones already in the environment.
-// A missing file is not an error.
-func LoadDotEnv(path string) error {
-	f, err := os.Open(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
+// Limits for the numeric settings, shown on the Settings page too.
+const (
+	MinSessionDays, MaxSessionDays = 1, 365
+	MinThumbSize, MaxThumbSize     = 200, 2000
+	MinUploadMB, MaxUploadMB       = 1, 10_000
+)
+
+// Defaults are the settings of a new install.
+func Defaults() Settings {
+	return Settings{SessionDays: 90, ThumbSize: 800, MaxUploadMB: 300, LANOnly: true}
+}
+
+// Validate reports the first setting out of range, as a message for the Settings page.
+func (s Settings) Validate() error {
+	switch {
+	case s.SessionDays < MinSessionDays || s.SessionDays > MaxSessionDays:
+		return fmt.Errorf("Sign-ins can last %d to %d days.", MinSessionDays, MaxSessionDays)
+	case s.ThumbSize < MinThumbSize || s.ThumbSize > MaxThumbSize:
+		return fmt.Errorf("Thumbnails can be %d to %d pixels.", MinThumbSize, MaxThumbSize)
+	case s.MaxUploadMB < MinUploadMB || s.MaxUploadMB > MaxUploadMB:
+		return fmt.Errorf("The upload limit can be %d to %d MB.", MinUploadMB, MaxUploadMB)
 	}
-	if err != nil {
+	return nil
+}
+
+// Store holds the current settings and saves changes to disk. It is safe for concurrent use;
+// changes take effect on the next request.
+type Store struct {
+	path string
+	mu   sync.RWMutex
+	cur  Settings
+}
+
+// Open reads the settings file, or starts from Defaults if there is none yet. Settings missing
+// from the file (added in a later version) keep their defaults.
+func Open(path string) (*Store, error) {
+	s := Defaults()
+	data, err := os.ReadFile(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil:
+		return nil, err
+	default:
+		if err := json.Unmarshal(data, &s); err != nil {
+			return nil, fmt.Errorf("%s is damaged: %w", path, err)
+		}
+		if err := s.Validate(); err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+	}
+	return &Store{path: path, cur: s}, nil
+}
+
+// Memory returns a Store that never touches the disk, for tests.
+func Memory(s Settings) *Store { return &Store{cur: s} }
+
+// Get returns a copy of the current settings.
+func (st *Store) Get() Settings {
+	st.mu.RLock()
+	defer st.mu.RUnlock()
+	return st.cur
+}
+
+// Set validates s, writes it to disk and makes it current.
+func (st *Store) Set(s Settings) error {
+	if err := s.Validate(); err != nil {
 		return err
 	}
-	defer f.Close()
-
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.path != "" {
+		data, err := json.MarshalIndent(s, "", "  ")
+		if err != nil {
+			return err
 		}
-		key, value, ok := strings.Cut(line, "=")
-		if !ok {
-			continue
-		}
-		key = strings.TrimSpace(key)
-		value = strings.TrimSpace(value)
-		if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') && value[len(value)-1] == value[0] {
-			value = value[1 : len(value)-1]
-		}
-		if _, set := os.LookupEnv(key); !set {
-			if err := os.Setenv(key, value); err != nil {
-				return err
-			}
+		if err := fsutil.WriteFileAtomic(st.path, append(data, '\n'), 0o600); err != nil {
+			return err
 		}
 	}
-	return sc.Err()
-}
-
-// Load builds a Config for the server from the environment and validates it.
-func Load() (*Config, error) {
-	var problems []string
-	required := func(name string) string {
-		v := os.Getenv(name)
-		if v == "" {
-			problems = append(problems, "missing "+name)
-		}
-		return v
-	}
-
-	c := &Config{
-		Username: required("APP_USERNAME"),
-		Password: required("APP_PASSWORD"),
-	}
-	switch {
-	case c.Password == "":
-		// already reported as missing
-	case c.Password == placeholderPassword:
-		problems = append(problems, "APP_PASSWORD is still the example value; choose your own")
-	case utf8.RuneCountInString(c.Password) < minPasswordLen:
-		problems = append(problems, fmt.Sprintf("APP_PASSWORD must be at least %d characters", minPasswordLen))
-	}
-	secret := required("SESSION_SECRET")
-	if secret != "" && len(secret) < 32 {
-		problems = append(problems, "SESSION_SECRET must be at least 32 characters (try: openssl rand -base64 32)")
-	}
-	c.SessionSecret = []byte(secret)
-
-	days := intEnv("SESSION_DAYS", 90, &problems)
-	c.SessionTTL = time.Duration(days) * 24 * time.Hour
-	c.CookieSecure = boolEnv("COOKIE_SECURE", false, &problems)
-	c.TrustProxy = boolEnv("TRUST_PROXY", false, &problems)
-	c.LANOnly = boolEnv("LAN_ONLY", true, &problems)
-	c.MaxUploadMB = intEnv("MAX_UPLOAD_MB", 300, &problems)
-	c.Port = strEnv("PORT", "3000")
-	c.loadStorage(&problems)
-
-	return c, problemsErr(problems)
-}
-
-// LoadStorage reads only the photo and storage settings, for command-line tools that open the
-// database and uploads directory but have no use for login credentials.
-func LoadStorage() (*Config, error) {
-	var problems []string
-	c := &Config{}
-	c.loadStorage(&problems)
-	return c, problemsErr(problems)
-}
-
-func (c *Config) loadStorage(problems *[]string) {
-	c.KeepOriginals = boolEnv("KEEP_ORIGINALS", false, problems)
-	c.ThumbSize = intEnv("THUMB_SIZE", 800, problems)
-	c.DBPath = strEnv("DB_PATH", "./data/photos.db")
-	c.UploadsDir = strEnv("UPLOADS_DIR", "./data/uploads")
-}
-
-func problemsErr(problems []string) error {
-	if len(problems) == 0 {
-		return nil
-	}
-	return fmt.Errorf("invalid configuration: %s (copy .env.example to .env and fill it in)", strings.Join(problems, "; "))
-}
-
-func strEnv(name, def string) string {
-	if v := os.Getenv(name); v != "" {
-		return v
-	}
-	return def
-}
-
-// boolEnv accepts true/false, 1/0, yes/no and on/off in any case. Anything else is an error rather
-// than a silent "false": a mistyped COOKIE_SECURE must not quietly turn the protection off.
-func boolEnv(name string, def bool, problems *[]string) bool {
-	v := strings.ToLower(strings.TrimSpace(os.Getenv(name)))
-	switch v {
-	case "":
-		return def
-	case "true", "1", "yes", "on":
-		return true
-	case "false", "0", "no", "off":
-		return false
-	}
-	*problems = append(*problems, name+" must be true or false")
-	return def
-}
-
-func intEnv(name string, def int, problems *[]string) int {
-	v := os.Getenv(name)
-	if v == "" {
-		return def
-	}
-	n, err := strconv.Atoi(v)
-	if err != nil || n <= 0 {
-		*problems = append(*problems, name+" must be a positive integer")
-		return def
-	}
-	return n
+	st.cur = s
+	return nil
 }

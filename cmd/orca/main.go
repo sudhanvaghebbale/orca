@@ -14,9 +14,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/sudhanva/orca/internal/auth"
 	"github.com/sudhanva/orca/internal/config"
-	"github.com/sudhanva/orca/internal/db"
 	"github.com/sudhanva/orca/internal/photos"
 	"github.com/sudhanva/orca/internal/server"
 	"github.com/sudhanva/orca/web"
@@ -31,29 +29,19 @@ func main() {
 
 func run() error {
 	dev := flag.Bool("dev", false, "read templates and static files from ./web on every request instead of the embedded copy")
-	envFile := flag.String("env", ".env", "path to a .env file (optional)")
+	dataDir := flag.String("data", "./data", "folder for the encrypted library, its key file, settings and uploads")
+	addr := flag.String("addr", ":3000", "address to listen on")
 	flag.Parse()
 
-	if err := config.LoadDotEnv(*envFile); err != nil {
+	paths := config.Paths{Dir: *dataDir}
+	if err := os.MkdirAll(paths.Dir, 0o700); err != nil {
 		return err
 	}
-	cfg, err := config.Load()
+	settings, err := config.Open(paths.Settings())
 	if err != nil {
 		return err
 	}
-
-	if !cfg.CookieSecure {
-		slog.Warn("COOKIE_SECURE is off: the session cookie will be sent over plain HTTP. Serve Orca over HTTPS and set COOKIE_SECURE=true unless this is a local test.")
-	}
-
-	database, err := db.Open(cfg.DBPath)
-	if err != nil {
-		return err
-	}
-	// Closing checkpoints the WAL.
-	defer database.Close()
-
-	store, err := photos.NewStore(cfg.UploadsDir)
+	store, err := photos.NewStore(paths.Uploads())
 	if err != nil {
 		return err
 	}
@@ -63,21 +51,22 @@ func run() error {
 		assets = os.DirFS("web")
 	}
 
-	am := auth.New(cfg.Username, cfg.Password, cfg.SessionSecret, cfg.SessionTTL, cfg.CookieSecure)
-	srv, err := server.New(cfg, database, store, am, assets, *dev)
+	srv, err := server.New(server.Options{Paths: paths, Settings: settings, Store: store, Assets: assets, Dev: *dev})
 	if err != nil {
 		return err
 	}
+	// Closing checkpoints the WAL.
+	defer srv.Close()
 	handler, err := srv.Handler()
 	if err != nil {
 		return err
 	}
 
 	httpSrv := &http.Server{
-		Addr:              ":" + cfg.Port,
+		Addr:              *addr,
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
-		// A whole upload (up to MAX_UPLOAD_MB over a phone connection) is read and processed within
+		// A whole upload (up to the upload limit, over a phone connection) is read and processed within
 		// these, so they are generous; they exist so a stalled client can't hold a connection forever.
 		ReadTimeout:    15 * time.Minute,
 		WriteTimeout:   20 * time.Minute,
@@ -96,7 +85,7 @@ func run() error {
 
 	errCh := make(chan error, 1)
 	go func() { errCh <- httpSrv.Serve(ln) }()
-	slog.Info("orca listening", "addr", "http://localhost:"+cfg.Port, "dev", *dev)
+	slog.Info("orca listening", "addr", ln.Addr().String(), "data", paths.Dir, "dev", *dev)
 
 	select {
 	case err := <-errCh:

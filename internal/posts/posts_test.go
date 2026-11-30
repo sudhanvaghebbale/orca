@@ -1,6 +1,7 @@
 package posts
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -15,7 +16,7 @@ import (
 
 func testDB(t *testing.T) *sql.DB {
 	t.Helper()
-	d, err := db.Open(filepath.Join(t.TempDir(), "photos.db"))
+	d, err := db.Open(filepath.Join(t.TempDir(), "orca.db"), bytes.Repeat([]byte{1}, db.KeySize))
 	if err != nil {
 		t.Fatal(err)
 	}

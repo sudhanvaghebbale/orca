@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -13,27 +14,61 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sudhanva/orca/internal/auth"
 	"github.com/sudhanva/orca/internal/config"
+	"github.com/sudhanva/orca/internal/fsutil"
+	"github.com/sudhanva/orca/internal/library"
 	"github.com/sudhanva/orca/internal/photos"
+	"github.com/sudhanva/orca/internal/vault"
 )
 
+// Options configure a Server.
+type Options struct {
+	Paths    config.Paths
+	Settings *config.Store
+	Store    *photos.Store
+	// Assets must contain templates/ and static/ (the embedded web.FS, or os.DirFS("web") in dev).
+	Assets fs.FS
+	Dev    bool
+	// Iterations is the PBKDF2 round count for new and changed passwords; 0 means
+	// vault.DefaultIterations. Tests lower it.
+	Iterations int
+}
+
+// Server starts in one of three states: no library yet (every page leads to /setup), locked (a
+// library exists but its database stays closed until someone signs in, since the password is what
+// decrypts it), or unlocked. Once unlocked it stays so until the process exits.
 type Server struct {
-	cfg   *config.Config
-	db    *sql.DB
-	store *photos.Store
-	auth  *auth.Manager
-	r     *renderer
-	// assets must contain templates/ and static/ (the embedded web.FS, or os.DirFS("web") in dev).
-	assets fs.FS
-	dev    bool
+	paths      config.Paths
+	settings   *config.Store
+	store      *photos.Store
+	auth       *auth.Manager
+	r          *renderer
+	assets     fs.FS
+	dev        bool
+	iterations int
+
+	// mu guards vault and the switch from locked to unlocked.
+	mu    sync.Mutex
+	vault *vault.Vault // nil until setup
+	// db is set once, when the library is first unlocked, and never changes afterwards. Handlers
+	// behind the session guard read it without locking: the guard's unlocked.Load() orders that
+	// read after the write.
+	db       *sql.DB
+	unlocked atomic.Bool
 
 	loginFailDelay time.Duration
 	limiter        *auth.Limiter
+	// checks bounds how many passwords are checked at once. Each check is a deliberately slow
+	// PBKDF2 run, so a burst of sign-in attempts must not occupy every CPU.
+	checks chan struct{}
 	// ingest bounds how many photos are decoded at once. Decoding a large image takes hundreds of
 	// megabytes, so unlimited parallel uploads could exhaust memory.
 	ingest chan struct{}
@@ -47,7 +82,10 @@ const (
 	loginFailureWindow     = 15 * time.Minute
 
 	maxConcurrentIngests = 2
+	maxConcurrentChecks  = 2
 )
+
+var errNoLibrary = errors.New("no library has been set up")
 
 func init() {
 	// Go's table has no entry for .webmanifest, so the manifest would be served as text/plain.
@@ -69,31 +107,115 @@ type loginData struct {
 	base
 	Error    string
 	Username string
+	// Locked is true after a restart: the library exists but stays encrypted until a sign-in.
+	Locked bool
 }
 
-func New(cfg *config.Config, db *sql.DB, store *photos.Store, am *auth.Manager, assets fs.FS, dev bool) (*Server, error) {
+func New(o Options) (*Server, error) {
 	version := "dev"
-	if !dev {
-		v, err := assetVersion(assets)
+	if !o.Dev {
+		v, err := assetVersion(o.Assets)
 		if err != nil {
 			return nil, err
 		}
 		version = v
 	}
-	r, err := newRenderer(assets, dev, version, "login", "feed", "post", "post_form", "error")
+	r, err := newRenderer(o.Assets, o.Dev, version, "login", "setup", "settings", "feed", "post", "post_form", "error")
 	if err != nil {
 		return nil, err
 	}
-	return &Server{cfg: cfg, db: db, store: store, auth: am, r: r, assets: assets, dev: dev, loginFailDelay: 500 * time.Millisecond,
-		limiter: auth.NewLimiter(loginFailuresPerClient, loginFailuresOverall, loginFailureWindow),
-		ingest:  make(chan struct{}, maxConcurrentIngests),
-	}, nil
+	if o.Iterations == 0 {
+		o.Iterations = vault.DefaultIterations
+	}
+	s := &Server{
+		paths: o.Paths, settings: o.Settings, store: o.Store, r: r, assets: o.Assets, dev: o.Dev, iterations: o.Iterations,
+		loginFailDelay: 500 * time.Millisecond,
+		limiter:        auth.NewLimiter(loginFailuresPerClient, loginFailuresOverall, loginFailureWindow),
+		checks:         make(chan struct{}, maxConcurrentChecks),
+		ingest:         make(chan struct{}, maxConcurrentIngests),
+	}
+	s.auth = auth.New(func() time.Duration {
+		return time.Duration(s.settings.Get().SessionDays) * 24 * time.Hour
+	}, s.isHTTPS)
+
+	v, err := vault.Load(o.Paths.Vault())
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		slog.Info("no library yet: open Orca in a browser to set it up")
+	case err != nil:
+		return nil, err
+	default:
+		s.vault = v
+		if leftover, _ := fsutil.Exists(o.Paths.LegacyDB()); leftover {
+			slog.Warn("an unencrypted database from before encryption is still in the data folder; the encrypted library already holds its contents, so delete it", "path", o.Paths.LegacyDB())
+		}
+	}
+	return s, nil
+}
+
+// Close closes the database, if the library was unlocked. Closing checkpoints the WAL.
+func (s *Server) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db == nil {
+		return nil
+	}
+	return s.db.Close()
+}
+
+func (s *Server) cfg() config.Settings { return s.settings.Get() }
+
+// isHTTPS reports whether the visitor is on HTTPS: directly, or (if the proxy is trusted) via a
+// reverse proxy that says so. It decides the Secure cookie flag and HSTS.
+func (s *Server) isHTTPS(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	return s.cfg().TrustProxy && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+}
+
+func (s *Server) hasLibrary() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.vault != nil
+}
+
+// unlock checks the credentials. The first success after startup also opens the database and
+// installs the session key.
+func (s *Server) unlock(username, password string) error {
+	s.checks <- struct{}{}
+	defer func() { <-s.checks }()
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.vault == nil {
+		return errNoLibrary
+	}
+	if s.unlocked.Load() {
+		_, err := s.vault.Unlock(username, password)
+		return err
+	}
+	lib, err := library.Unlock(s.paths, s.vault, username, password)
+	if err != nil {
+		return err
+	}
+	s.adopt(lib)
+	slog.Info("library unlocked")
+	return nil
+}
+
+// adopt makes lib the open library. s.mu must be held.
+func (s *Server) adopt(lib *library.Library) {
+	s.vault = lib.Vault
+	s.db = lib.DB
+	s.auth.SetKey(lib.Vault.SessionKey(lib.Key))
+	s.unlocked.Store(true)
 }
 
 // Handler returns the full middleware stack and routes.
 //
-// Everything except /login and /static/ sits behind the session guard. That guard is the security
-// boundary: photos added later are served through guarded routes, never as public files.
+// Everything except /setup, /login and /static/ sits behind the session guard. That guard is the
+// security boundary: photos are served through guarded routes, never as public files.
 func (s *Server) Handler() (http.Handler, error) {
 	static, err := fs.Sub(s.assets, "static")
 	if err != nil {
@@ -110,6 +232,9 @@ func (s *Server) Handler() (http.Handler, error) {
 	protected.HandleFunc("POST /p/{id}/delete", s.handleDelete)
 	protected.HandleFunc("POST /p/{id}/favourite", s.handleFavourite)
 	protected.HandleFunc("GET /photos/{id}/{kind}", s.handlePhoto)
+	protected.HandleFunc("GET /settings", s.handleSettings)
+	protected.HandleFunc("POST /settings", s.handleSaveSettings)
+	protected.HandleFunc("POST /settings/account", s.handleSaveAccount)
 	protected.HandleFunc("POST /logout", s.handleLogout)
 	protected.HandleFunc("/", s.handleNotFound)
 
@@ -120,19 +245,34 @@ func (s *Server) Handler() (http.Handler, error) {
 		w.Header().Set("Cache-Control", "no-cache") // browsers must always check for a new worker
 		http.ServeFileFS(w, r, s.assets, "static/sw.js")
 	})
+	mux.HandleFunc("GET /setup", s.handleSetupPage)
+	mux.HandleFunc("POST /setup", s.handleSetup)
 	mux.HandleFunc("GET /login", s.handleLoginPage)
 	mux.HandleFunc("POST /login", s.handleLogin)
-	mux.Handle("/", s.auth.Require(protected))
+	mux.Handle("/", s.requireSession(protected))
 
 	// Rejects cross-site POSTs (via Sec-Fetch-Site / Origin) on top of the SameSite=Lax cookie.
 	// Requests without those headers, like curl, pass through.
 	csrf := http.NewCrossOriginProtection()
 
-	h := securityHeaders(s.cfg.CookieSecure, csrf.Handler(mux))
-	if s.cfg.LANOnly {
-		h = lanOnly(h)
-	}
+	h := s.securityHeaders(csrf.Handler(mux))
+	h = s.lanOnly(h)
 	return logRequests(h), nil
+}
+
+// requireSession lets only signed-in requests to an unlocked library through. Everyone else goes
+// to /setup (no library yet) or /login.
+func (s *Server) requireSession(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case !s.unlocked.Load() && !s.hasLibrary():
+			auth.Redirect(w, r, "/setup")
+		case !s.unlocked.Load() || !s.auth.Valid(r):
+			auth.Redirect(w, r, "/login")
+		default:
+			next.ServeHTTP(w, r)
+		}
+	})
 }
 
 func (s *Server) staticHandler(static fs.FS) http.Handler {
@@ -161,11 +301,14 @@ func (s *Server) staticHandler(static fs.FS) http.Handler {
 func (s *Server) handleNotFound(w http.ResponseWriter, r *http.Request) { s.notFound(w, r) }
 
 func (s *Server) handleLoginPage(w http.ResponseWriter, r *http.Request) {
-	if s.auth.Valid(r) {
+	switch {
+	case !s.hasLibrary():
+		auth.Redirect(w, r, "/setup")
+	case s.unlocked.Load() && s.auth.Valid(r):
 		auth.Redirect(w, r, "/")
-		return
+	default:
+		s.r.page(w, http.StatusOK, "login", loginData{base: base{Title: "Sign in"}, Locked: !s.unlocked.Load()})
 	}
-	s.r.page(w, http.StatusOK, "login", loginData{base: base{Title: "Sign in"}})
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -174,7 +317,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Bad request", http.StatusBadRequest)
 		return
 	}
-	username, password := r.PostFormValue("username"), r.PostFormValue("password")
+	username, password := strings.TrimSpace(r.PostFormValue("username")), r.PostFormValue("password")
 	client := s.clientKey(r)
 
 	// While locked out the password isn't even checked, so a lucky guess learns nothing.
@@ -190,24 +333,32 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !s.auth.CheckCredentials(username, password) {
+	switch err := s.unlock(username, password); {
+	case errors.Is(err, errNoLibrary):
+		auth.Redirect(w, r, "/setup")
+		return
+	case errors.Is(err, vault.ErrWrongCredentials):
 		s.limiter.Fail(client)
 		slog.Warn("sign-in failed", "client", client)
-		// Slows down guessing.
+		// Slows down guessing, on top of PBKDF2.
 		time.Sleep(s.loginFailDelay)
 		s.loginError(w, r, http.StatusUnauthorized, "Wrong username or password", username)
+		return
+	case err != nil:
+		slog.Error("couldn't open the library", "err", err)
+		s.loginError(w, r, http.StatusInternalServerError, "The password is right, but the library couldn't be opened. The server log says why.", username)
 		return
 	}
 	s.limiter.Succeed(client)
 
-	s.auth.Issue(w)
+	s.auth.Issue(w, r)
 	auth.Redirect(w, r, "/")
 }
 
 // loginError shows the sign-in form again with a message. htmx only swaps 2xx responses, so for
 // htmx the re-rendered form goes out as 200; ordinary requests get the real status.
 func (s *Server) loginError(w http.ResponseWriter, r *http.Request, status int, msg, username string) {
-	data := loginData{base: base{Title: "Sign in"}, Error: msg, Username: username}
+	data := loginData{base: base{Title: "Sign in"}, Error: msg, Username: username, Locked: !s.unlocked.Load()}
 	if r.Header.Get("HX-Request") == "true" {
 		s.r.fragment(w, http.StatusOK, "login", "login_form", data)
 		return
@@ -219,7 +370,7 @@ func (s *Server) loginError(w http.ResponseWriter, r *http.Request, status int, 
 // the last X-Forwarded-For entry (the address the proxy itself saw; earlier entries can be forged by
 // the client); otherwise it is the connection's own address.
 func (s *Server) clientKey(r *http.Request) string {
-	if s.cfg.TrustProxy {
+	if s.cfg().TrustProxy {
 		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
 			last := xff[strings.LastIndex(xff, ",")+1:]
 			if ip := strings.TrimSpace(last); ip != "" {
@@ -235,7 +386,7 @@ func (s *Server) clientKey(r *http.Request) string {
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
-	s.auth.Clear(w)
+	s.auth.Clear(w, r)
 	auth.Redirect(w, r, "/login")
 }
 
@@ -287,11 +438,11 @@ func serverError(w http.ResponseWriter, err error) {
 	http.Error(w, "Internal server error", http.StatusInternalServerError)
 }
 
-// lanOnly answers 403 to anyone not connecting from a private network. It looks only at the TCP peer
-// address, never at X-Forwarded-For, which a client could forge.
-func lanOnly(next http.Handler) http.Handler {
+// lanOnly answers 403 to anyone not connecting from a private network, while the LAN-only setting
+// is on. It looks only at the TCP peer address, never at X-Forwarded-For, which a client could forge.
+func (s *Server) lanOnly(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !isLocalPeer(r.RemoteAddr) {
+		if s.cfg().LANOnly && !isLocalPeer(r.RemoteAddr) {
 			http.Error(w, "Orca is only available on the home network.", http.StatusForbidden)
 			return
 		}
@@ -319,8 +470,8 @@ func isLocalPeer(remote string) bool {
 //
 // Cache-Control defaults to no-store so pages (which show private memories) are never written to
 // the browser's disk cache; the handlers for static files and photos override it with their own.
-// HSTS is sent only when the site is configured for HTTPS.
-func securityHeaders(secure bool, next http.Handler) http.Handler {
+// HSTS is sent only to visitors on HTTPS.
+func (s *Server) securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'")
@@ -331,7 +482,7 @@ func securityHeaders(secure bool, next http.Handler) http.Handler {
 		h.Set("Cross-Origin-Resource-Policy", "same-origin")
 		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()")
 		h.Set("Cache-Control", "no-store")
-		if secure {
+		if s.isHTTPS(r) {
 			h.Set("Strict-Transport-Security", "max-age=31536000")
 		}
 		next.ServeHTTP(w, r)

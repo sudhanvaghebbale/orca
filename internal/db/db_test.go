@@ -1,14 +1,20 @@
 package db
 
 import (
-	"database/sql"
+	"bytes"
+	"errors"
+	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/ncruces/go-sqlite3/driver"
 )
+
+var testKey = bytes.Repeat([]byte{0x42}, KeySize)
 
 func TestOpenAppliesMigrationsIdempotently(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nested", "photos.db")
-	d, err := Open(path)
+	d, err := Open(path, testKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +45,7 @@ func TestOpenAppliesMigrationsIdempotently(t *testing.T) {
 
 // Posts created before the search migration must be searchable once it runs.
 func TestSearchMigrationBackfillsExistingPosts(t *testing.T) {
-	d, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "photos.db")+"?_pragma=foreign_keys(1)")
+	d, err := open(filepath.Join(t.TempDir(), "photos.db"), testKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +74,7 @@ func TestSearchMigrationBackfillsExistingPosts(t *testing.T) {
 }
 
 func TestForeignKeysCascadeOnEveryConnection(t *testing.T) {
-	d, err := Open(filepath.Join(t.TempDir(), "photos.db"))
+	d, err := Open(filepath.Join(t.TempDir(), "photos.db"), testKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +104,7 @@ func TestForeignKeysCascadeOnEveryConnection(t *testing.T) {
 
 // A library created before favourites existed gains the flag, off for every memory.
 func TestFavoritesMigrationKeepsExistingPosts(t *testing.T) {
-	d, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "photos.db")+"?_pragma=foreign_keys(1)")
+	d, err := open(filepath.Join(t.TempDir(), "photos.db"), testKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,5 +131,116 @@ func TestFavoritesMigrationKeepsExistingPosts(t *testing.T) {
 	var id int
 	if err := d.QueryRow(`SELECT rowid FROM posts_fts WHERE posts_fts MATCH 'old'`).Scan(&id); err != nil || id != 1 {
 		t.Errorf("search after migration: %d, %v", id, err)
+	}
+}
+
+func TestFileIsEncrypted(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "orca.db")
+	d, err := Open(path, testKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`INSERT INTO posts (caption, location, date) VALUES ('secret caption', 'Lisbon', '2026-01-01T00:00')`); err != nil {
+		t.Fatal(err)
+	}
+	// While open, the journal files exist; they must be owner-only too.
+	for _, f := range []string{path, path + "-wal", path + "-shm"} {
+		if info, err := os.Stat(f); err != nil || info.Mode().Perm() != 0o600 {
+			t.Errorf("%s: mode %v, %v; want 0600", filepath.Base(f), info.Mode().Perm(), err)
+		}
+	}
+	if _, err := d.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+		t.Fatal(err)
+	}
+	d.Close()
+
+	for _, f := range []string{path, path + "-wal"} {
+		data, err := os.ReadFile(f)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if bytes.HasPrefix(data, []byte("SQLite format 3")) || bytes.Contains(data, []byte("secret caption")) || bytes.Contains(data, []byte("Lisbon")) {
+			t.Errorf("%s holds readable data", filepath.Base(f))
+		}
+	}
+
+	wrong := bytes.Repeat([]byte{0x43}, KeySize)
+	if _, err := Open(path, wrong); !errors.Is(err, ErrCantDecrypt) {
+		t.Errorf("wrong key: %v", err)
+	}
+	if _, err := Open(path, testKey[:32]); err == nil {
+		t.Error("short key accepted")
+	}
+
+	d, err = Open(path, testKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	var caption string
+	if err := d.QueryRow(`SELECT caption FROM posts`).Scan(&caption); err != nil || caption != "secret caption" {
+		t.Errorf("reopen: %q, %v", caption, err)
+	}
+}
+
+// An unencrypted library from before encryption comes across whole, search index included.
+func TestEncryptConvertsPlaintextLibrary(t *testing.T) {
+	dir := t.TempDir()
+	plain := filepath.Join(dir, "photos.db")
+	p, err := driver.Open("file:" + plain + "?_pragma=journal_mode(WAL)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(p); err != nil {
+		t.Fatal(err)
+	}
+	p.Exec(`INSERT INTO posts (id, caption, location, date) VALUES (1, 'Sunset', 'Lisbon', '2026-01-01T00:00')`)
+	p.Close()
+
+	enc := filepath.Join(dir, "orca.db")
+	if err := Encrypt(plain, enc, testKey); err != nil {
+		t.Fatal(err)
+	}
+	if err := Encrypt(plain, enc, testKey); err == nil {
+		t.Error("Encrypt overwrote an existing file")
+	}
+	d, err := Open(enc, testKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if err := Check(d); err != nil {
+		t.Fatal(err)
+	}
+	var id int
+	if err := d.QueryRow(`SELECT rowid FROM posts_fts WHERE posts_fts MATCH 'lisbon'`).Scan(&id); err != nil || id != 1 {
+		t.Errorf("search after conversion: %d, %v", id, err)
+	}
+	if data, _ := os.ReadFile(enc); bytes.Contains(data, []byte("Sunset")) {
+		t.Error("converted file holds readable data")
+	}
+
+	if err := Encrypt(filepath.Join(dir, "missing.db"), filepath.Join(dir, "x.db"), testKey); err == nil {
+		t.Error("missing source accepted")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "missing.db")); !errors.Is(err, os.ErrNotExist) {
+		t.Error("Encrypt created the missing source")
+	}
+}
+
+func TestRemoveDeletesJournals(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "x.db")
+	for _, s := range []string{"", "-wal", "-shm"} {
+		os.WriteFile(path+s, []byte("x"), 0o600)
+	}
+	if err := Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Errorf("left behind: %v", entries)
+	}
+	if err := Remove(path); err != nil {
+		t.Errorf("second Remove: %v", err)
 	}
 }

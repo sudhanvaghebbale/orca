@@ -205,7 +205,7 @@ func TestBrowserResizedUploadWithSeparateExif(t *testing.T) {
 }
 
 func TestKeepOriginalsAndCleanupOnDelete(t *testing.T) {
-	e := newTestEnv(t, false, func(c *config.Config) { c.KeepOriginals = true })
+	e := newTestEnv(t, false, func(c *config.Settings) { c.KeepOriginals = true })
 	c := loginCookie(t, e.h)
 
 	original := phototest.JPEG(t, 2400, 1600)
@@ -260,7 +260,7 @@ func TestBadUploadsRejectedWithoutResidue(t *testing.T) {
 }
 
 func TestUploadTooLarge(t *testing.T) {
-	e := newTestEnv(t, false, func(c *config.Config) { c.MaxUploadMB = 1 })
+	e := newTestEnv(t, false, func(c *config.Settings) { c.MaxUploadMB = 1 })
 	c := loginCookie(t, e.h)
 	rec := e.upload(t, c, "/new", url.Values{"caption": {"x"}}, []filePart{{"photo", "huge.jpg", make([]byte, 2<<20)}}, jsonAccept)
 	if rec.Code != http.StatusRequestEntityTooLarge || !strings.Contains(rec.Body.String(), "1 MB") {
