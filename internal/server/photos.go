@@ -32,6 +32,9 @@ func (s *Server) handlePhoto(w http.ResponseWriter, r *http.Request) {
 		name, contentType = photos.ThumbName(ph.File), "image/jpeg"
 	case "full":
 		name, contentType = photos.DisplayName(ph.File), "image/jpeg"
+		if ph.Video {
+			name, contentType = photos.VideoName(ph.File), "video/mp4" // http.ServeContent answers Range requests, so it can seek
+		}
 	case "original":
 		if !ph.HasOriginal {
 			http.NotFound(w, r)

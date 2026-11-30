@@ -14,7 +14,7 @@ func TestNewMemoryForm(t *testing.T) {
 
 	for _, want := range []string{
 		`<a class="textbtn" href="/" data-close>Cancel</a>`, `<button class="textbtn save" type="submit">Save</button>`, `<h1>New memory</h1>`,
-		`enctype="multipart/form-data" data-upload`, `data-thumbs`, `for="photo-input"`, `id="photo-input" name="photo" accept="image/*" multiple`,
+		`enctype="multipart/form-data" data-upload`, `data-thumbs`, `for="photo-input"`, `id="photo-input" name="photo" accept="image/*,video/*" multiple`,
 		`name="caption"`, `name="location"`, `name="date" type="datetime-local"`, `name="tags"`, `name="store_gps" role="switch"`,
 		`<progress`, `data-note`, `data-error hidden`, "Leave blank to use the first photo's date, or now",
 	} {

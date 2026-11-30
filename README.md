@@ -15,6 +15,9 @@ cp .env.example .env
 make dev          # http://localhost:3000, reloads templates/CSS on refresh
 ```
 
+Video needs `ffmpeg` and `ffprobe` on the `PATH` (`brew install ffmpeg`, `apt install ffmpeg`; the Docker
+image has them). Without them photos work as usual and a video upload says that ffmpeg is missing.
+
 Build static binaries (templates and assets are embedded, so `orca` runs from anywhere with just a `.env`):
 
 ```sh
@@ -32,8 +35,12 @@ Everything is on one page.
 - The **Feed | Grid** switch changes the layout (the feed is the default). The grid draws the first
   memory of a busy month large. Both group memories by month and keep scrolling as you go.
 - Click a memory to open it: all its photos, the caption, tags, the heart, Edit and Delete.
-- **New memory** takes photos (with previews you can remove), a caption, a place, a date and tags.
-  Memories and the form open in a dialog, so you never leave the page.
+- **New memory** takes photos and videos (with previews you can remove), a caption, a place, a date
+  and tags. Memories and the form open in a dialog, so you never leave the page.
+- **Videos** (MP4, MOV, WebM or MKV, up to 30 minutes) are converted on the server with
+  [ffmpeg](https://ffmpeg.org) to H.264/AAC MP4 at up to 1080p, so they play in every browser,
+  including iPhone HEVC clips. Converting takes a while, so the form shows "Processing…" after the
+  upload. The poster frame is taken for you. Originals of videos are not kept.
 
 The interface follows the system's light or dark setting. Inter and Instrument Serif are bundled and
 served from the binary (SIL Open Font License; see `web/static/fonts/LICENSE.txt`).
@@ -50,7 +57,9 @@ cp .env.example .env     # set APP_PASSWORD and SESSION_SECRET (openssl rand -ba
 docker compose up -d --build
 ```
 
-Orca is at <http://localhost:3000>, and reachable from other devices on your network. Your memories
+Orca is at <http://localhost:3000>, and reachable from other devices on your home network. It only
+answers private addresses (`LAN_ONLY=true`, the default): a request from the public internet gets 403
+even if your router forwards a port to it. Your memories
 live in the `orca-data` volume, so they survive rebuilds and restarts. To keep it private to this
 machine (behind an HTTPS proxy, say), add `ORCA_BIND=127.0.0.1` to `.env`; `ORCA_PORT` changes the port.
 
@@ -77,7 +86,7 @@ docker run -d --name orca --restart unless-stopped -p 127.0.0.1:3000:3000 \
   orca
 ```
 
-The image is about 36 MB, runs as an unprivileged user and keeps everything under `/data`. The
+The image is Alpine plus ffmpeg, runs as an unprivileged user and keeps everything under `/data`. The
 importer is in it too: `docker run --rm -v orca-data:/data -v ~/Pictures:/in:ro --entrypoint /orca-import orca /in`.
 
 ### systemd

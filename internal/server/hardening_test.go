@@ -2,6 +2,7 @@ package server
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -132,5 +133,30 @@ func TestTooManyPhotosInOneRequest(t *testing.T) {
 	rec := e.upload(t, c, "/new", url.Values{"caption": {"too many"}}, files)
 	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "up to 40 photos") {
 		t.Errorf("code=%d body=%.200s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestLANOnly(t *testing.T) {
+	env := newTestEnv(t, false, func(c *config.Config) { c.LANOnly = true })
+	for remote, want := range map[string]int{
+		"192.168.1.20:5000": http.StatusOK,
+		"10.0.0.5:5000":     http.StatusOK,
+		"172.20.0.1:5000":   http.StatusOK,
+		"127.0.0.1:5000":    http.StatusOK,
+		"[::1]:5000":        http.StatusOK,
+		"[fd12::1]:5000":    http.StatusOK,
+		"8.8.8.8:5000":      http.StatusForbidden,
+		"192.0.2.1:5000":    http.StatusForbidden,
+		"[2001:db8::1]:80":  http.StatusForbidden,
+		"nonsense":          http.StatusForbidden,
+	} {
+		req := httptest.NewRequest("GET", "/login", nil)
+		req.RemoteAddr = remote
+		req.Header.Set("X-Forwarded-For", "192.168.1.1") // must be ignored
+		rec := httptest.NewRecorder()
+		env.h.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Errorf("%s: got %d, want %d", remote, rec.Code, want)
+		}
 	}
 }

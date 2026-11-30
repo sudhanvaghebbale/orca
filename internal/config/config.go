@@ -26,6 +26,9 @@ type Config struct {
 	// TrustProxy makes the sign-in rate limit identify clients by the X-Forwarded-For header that a
 	// reverse proxy in front of Orca adds, instead of by the proxy's own address.
 	TrustProxy bool
+	// LANOnly refuses any request whose connecting address isn't on a private network (home Wi-Fi,
+	// loopback, Docker), so Orca stays unreachable from the internet even if a port is forwarded.
+	LANOnly bool
 
 	KeepOriginals   bool
 	StoreGPSDefault bool
@@ -106,6 +109,7 @@ func Load() (*Config, error) {
 	c.SessionTTL = time.Duration(days) * 24 * time.Hour
 	c.CookieSecure = boolEnv("COOKIE_SECURE", false, &problems)
 	c.TrustProxy = boolEnv("TRUST_PROXY", false, &problems)
+	c.LANOnly = boolEnv("LAN_ONLY", true, &problems)
 	c.MaxUploadMB = intEnv("MAX_UPLOAD_MB", 300, &problems)
 	c.Port = strEnv("PORT", "3000")
 	c.loadStorage(&problems)

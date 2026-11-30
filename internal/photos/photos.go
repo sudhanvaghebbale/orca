@@ -1,5 +1,6 @@
 // Package photos turns uploaded images into the files Orca serves (a display size, a thumbnail and,
-// optionally, the untouched original), reads their EXIF metadata, and stores them on disk.
+// optionally, the untouched original), reads their EXIF metadata, and stores them on disk. Videos
+// (video.go) are converted with ffmpeg to an MP4 plus a poster thumbnail, and stored the same way.
 package photos
 
 import (
@@ -102,7 +103,8 @@ func encodeJPEG(img image.Image, quality int) ([]byte, error) {
 }
 
 // Store keeps photo files in one directory. Every photo has a random base name and up to three
-// files: <base>.jpg (display), <base>_t.jpg (thumbnail) and <base>_o (original, if kept).
+// files: <base>.jpg (display), <base>_t.jpg (thumbnail) and <base>_o (original, if kept). A video
+// has <base>.mp4 and a poster <base>_t.jpg instead.
 type Store struct{ dir string }
 
 func NewStore(dir string) (*Store, error) {
@@ -115,6 +117,7 @@ func NewStore(dir string) (*Store, error) {
 func DisplayName(base string) string  { return base + ".jpg" }
 func ThumbName(base string) string    { return base + "_t.jpg" }
 func OriginalName(base string) string { return base + "_o" }
+func VideoName(base string) string    { return base + ".mp4" }
 
 // Saved describes a photo that has been written to disk.
 type Saved struct {
@@ -123,6 +126,8 @@ type Saved struct {
 	Height      int
 	Meta        Meta
 	HasOriginal bool
+	Video       bool
+	Duration    int // seconds, videos only
 }
 
 // Ingest processes one upload and writes its files. exifData, when non-empty, is the EXIF segment
@@ -181,7 +186,7 @@ func (s *Store) Open(name string) (*os.File, error) {
 // Remove deletes every file belonging to the given base names. Missing files are fine.
 func (s *Store) Remove(bases ...string) {
 	for _, base := range bases {
-		for _, name := range []string{DisplayName(base), ThumbName(base), OriginalName(base)} {
+		for _, name := range []string{DisplayName(base), ThumbName(base), OriginalName(base), VideoName(base)} {
 			os.Remove(filepath.Join(s.dir, name))
 		}
 	}

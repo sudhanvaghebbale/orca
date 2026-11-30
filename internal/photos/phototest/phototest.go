@@ -7,6 +7,9 @@ import (
 	"image"
 	"image/color"
 	"image/jpeg"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"testing"
 )
 
@@ -98,4 +101,24 @@ func WithExif(jpegData, segment []byte) []byte {
 // script sends when it separates EXIF from a resized photo.
 func ExifOnly(segment []byte) []byte {
 	return append(append([]byte{0xFF, 0xD8}, segment...), 0xFF, 0xD9)
+}
+
+// Video makes a two-second 320x240 clip with sound in the given container ("mp4", "mov" or
+// "matroska") using ffmpeg, and skips the test when ffmpeg isn't installed.
+func Video(t testing.TB, container string) []byte {
+	t.Helper()
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg is not installed")
+	}
+	out := filepath.Join(t.TempDir(), "clip")
+	cmd := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=duration=2:size=320x240:rate=15",
+		"-f", "lavfi", "-i", "sine=duration=2", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-c:a", "aac", "-f", container, out)
+	if msg, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("ffmpeg: %v\n%s", err, msg)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
 }

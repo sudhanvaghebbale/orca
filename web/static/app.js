@@ -85,9 +85,10 @@
       tile.className = 'thumb';
       tile.setAttribute('data-pick', '');
       tile.dataset.url = URL.createObjectURL(file);
-      const img = document.createElement('img');
-      img.src = tile.dataset.url;
-      img.alt = '';
+      const isVideo = file.type.startsWith('video/') || /\.(mp4|m4v|mov|webm|mkv)$/i.test(file.name);
+      const img = document.createElement(isVideo ? 'video' : 'img'); // a still from the video, if the browser can play it
+      if (isVideo) { img.muted = true; img.preload = 'metadata'; img.src = tile.dataset.url + '#t=0.1'; }
+      else { img.src = tile.dataset.url; img.alt = ''; }
       const remove = document.createElement('button');
       remove.type = 'button';
       remove.className = 'x';
@@ -173,9 +174,37 @@
         }
       } else fail(body.error || `Upload failed (${xhr.status}).`);
     };
+    xhr.upload.onload = () => { note.textContent = 'Processing…'; }; // videos are converted on the server
     xhr.onerror = () => fail("Couldn't reach the server.");
     xhr.send(data);
   });
+
+  // --- Photo carousel on feed cards: arrow buttons, and the "2 / 5" position badge ---
+  document.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-slide]');
+    if (!button) return;
+    const strip = button.closest('.carousel').querySelector('.strip');
+    const smooth = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    strip.scrollBy({ left: Number(button.dataset.slide) * strip.clientWidth, behavior: smooth ? 'smooth' : 'auto' });
+  });
+
+  document.addEventListener('keydown', (event) => { // arrow keys while the strip has focus
+    const strip = event.target.closest?.('.carousel .strip');
+    if (!strip || event.target !== strip || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return;
+    event.preventDefault();
+    strip.scrollBy({ left: (event.key === 'ArrowLeft' ? -1 : 1) * strip.clientWidth });
+  });
+
+  document.addEventListener('scroll', (event) => { // scroll events don't bubble, so listen in the capture phase
+    const strip = event.target;
+    if (!(strip instanceof Element) || !strip.matches('.carousel .strip')) return;
+    const carousel = strip.parentElement;
+    const last = strip.children.length - 1;
+    const index = Math.min(last, Math.max(0, Math.round(strip.scrollLeft / strip.clientWidth)));
+    const pos = carousel.querySelector('[data-pos]');
+    if (pos) pos.textContent = index + 1;
+    carousel.dataset.at = index === 0 ? 'start' : index === last ? 'end' : 'middle';
+  }, { capture: true, passive: true });
 
   // --- Service worker ---
   if ('serviceWorker' in navigator) {

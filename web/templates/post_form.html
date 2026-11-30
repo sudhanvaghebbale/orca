@@ -20,9 +20,9 @@
         <span class="gone" aria-hidden="true">Removed</span>
       </label>
     {{end}}
-    <label class="thumb add" for="photo-input"><span class="vh">Add photos</span>{{template "ic" "plus"}}</label>
+    <label class="thumb add" for="photo-input"><span class="vh">Add photos or videos</span>{{template "ic" "plus"}}</label>
   </div>
-  <input class="vh" type="file" id="photo-input" name="photo" accept="image/*" multiple>
+  <input class="vh" type="file" id="photo-input" name="photo" accept="image/*,video/*" multiple>
 
   <label class="vh" for="caption">Caption</label>
   <textarea class="cap-input" id="caption" name="caption" rows="5" maxlength="5000" placeholder="Write a caption…">{{.Form.Caption}}</textarea>

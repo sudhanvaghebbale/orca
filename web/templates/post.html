@@ -2,7 +2,7 @@
 {{define "main"}}
 <div class="memory{{if not .Post.Photos}} solo{{end}}">
   {{if .Post.Photos}}
-    <div class="media">{{range .Post.Photos}}<img src="/photos/{{.ID}}/full?v={{.File}}" alt="" loading="lazy" decoding="async">{{end}}</div>
+    <div class="media">{{range .Post.Photos}}{{if .Video}}<video controls playsinline preload="metadata" poster="/photos/{{.ID}}/thumb?v={{.File}}" src="/photos/{{.ID}}/full?v={{.File}}"></video>{{else}}<img src="/photos/{{.ID}}/full?v={{.File}}" alt="" loading="lazy" decoding="async">{{end}}{{end}}</div>
   {{end}}
   <aside class="side">
     <div class="side-head">

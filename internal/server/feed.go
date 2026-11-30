@@ -14,8 +14,6 @@ import (
 const (
 	feedPageSize = 20
 	gridPageSize = 48
-	// leadMin is how many memories a month needs before its first tile is drawn large in the grid.
-	leadMin = 5
 )
 
 func parseDate(date string) time.Time {
@@ -64,7 +62,6 @@ type feedItem struct {
 	Excerpt    string // caption shown on a tile without a photo
 	Heading    string // month heading, set only on the first memory of each month
 	MonthCount string
-	Lead       bool // draw this tile large (first of a busy month)
 }
 
 type feedData struct {
@@ -85,7 +82,7 @@ func buildItems(list []posts.Post, prevMonth string, counts map[string]int) []fe
 		}
 		if month := p.Date[:7]; month != prevMonth {
 			n := counts[month]
-			it.Heading, it.MonthCount, it.Lead = t.Format("January 2006"), plural(n, "memory", "memories"), n >= leadMin
+			it.Heading, it.MonthCount = t.Format("January 2006"), plural(n, "memory", "memories")
 			prevMonth = month
 		}
 		items = append(items, it)

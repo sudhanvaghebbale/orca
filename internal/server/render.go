@@ -36,6 +36,8 @@ func (r *renderer) parse(page string) (*template.Template, error) {
 		// asset("/static/app.js") -> "/static/app.js?v=<hash>": the URL changes whenever the file does.
 		"asset":   func(path string) string { return path + "?v=" + r.version },
 		"feedURL": feedURL,
+		// duration(75) -> "1:15"
+		"duration": func(secs int) string { return fmt.Sprintf("%d:%02d", secs/60, secs%60) },
 	}
 	t, err := template.New(page).Funcs(funcs).ParseFS(r.fsys, "templates/layout.html", "templates/"+page+".html")
 	if err != nil {

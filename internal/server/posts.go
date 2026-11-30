@@ -121,7 +121,7 @@ func (s *Server) readSubmission(w http.ResponseWriter, r *http.Request) (submiss
 	return sub, true
 }
 
-// ingestUploads processes every non-empty "photo" part. The browser sends a matching "exif" part
+// ingestUploads processes every non-empty "photo" part (photos and videos alike). The browser sends a matching "exif" part
 // for each photo (the EXIF it read from the original before shrinking it); both lists are in the
 // same order. GPS is dropped here unless the post's switch is on. If any photo fails, the ones
 // already written are removed.
@@ -138,22 +138,18 @@ func (s *Server) ingestUploads(r *http.Request, storeGPS bool) ([]posts.NewPhoto
 		if fh.Size == 0 { // an untouched file input still submits one empty part
 			continue
 		}
-		data, err := readPart(fh)
-		var exifData []byte
-		if i < len(exifs) && exifs[i].Size > 0 {
-			exifData, _ = readPart(exifs[i])
+		var exif *multipart.FileHeader
+		if i < len(exifs) {
+			exif = exifs[i]
 		}
-		var saved photos.Saved
-		if err == nil {
-			saved, err = s.ingestOne(r.Context(), data, exifData)
-		}
+		saved, err := s.ingestOne(r.Context(), fh, exif)
 		if err != nil {
 			s.discard(added)
 			return nil, fmt.Errorf("Couldn't use %q: %w", shortName(fh.Filename), err)
 		}
 		np := posts.NewPhoto{
 			File: saved.File, Width: saved.Width, Height: saved.Height,
-			TakenAt: saved.Meta.TakenAt, HasOriginal: saved.HasOriginal,
+			TakenAt: saved.Meta.TakenAt, HasOriginal: saved.HasOriginal, Video: saved.Video, Duration: saved.Duration,
 		}
 		if storeGPS {
 			np.Lat, np.Lon = saved.Meta.Lat, saved.Meta.Lon
@@ -163,13 +159,44 @@ func (s *Server) ingestUploads(r *http.Request, storeGPS bool) ([]posts.NewPhoto
 	return added, nil
 }
 
-// ingestOne decodes and stores one photo, waiting its turn if other uploads are being processed.
-func (s *Server) ingestOne(ctx context.Context, data, exifData []byte) (photos.Saved, error) {
+// isVideo goes by what the browser says the file is, or failing that its extension. Either may be
+// wrong, which is fine: ffprobe checks what the file really is.
+func isVideo(fh *multipart.FileHeader) bool {
+	if strings.HasPrefix(fh.Header.Get("Content-Type"), "video/") {
+		return true
+	}
+	switch strings.ToLower(filepath.Ext(fh.Filename)) {
+	case ".mp4", ".m4v", ".mov", ".webm", ".mkv":
+		return true
+	}
+	return false
+}
+
+// ingestOne converts and stores one upload (a photo, or a video with ffmpeg), waiting its turn if
+// other uploads are being processed. Decoding a large photo takes hundreds of megabytes and
+// converting a video takes a lot of CPU, so only a couple run at once.
+func (s *Server) ingestOne(ctx context.Context, fh, exif *multipart.FileHeader) (photos.Saved, error) {
 	select {
 	case s.ingest <- struct{}{}:
 		defer func() { <-s.ingest }()
 	case <-ctx.Done():
 		return photos.Saved{}, ctx.Err()
+	}
+	if isVideo(fh) {
+		f, err := fh.Open()
+		if err != nil {
+			return photos.Saved{}, err
+		}
+		defer f.Close()
+		return s.store.IngestVideo(ctx, f, s.cfg.ThumbSize)
+	}
+	data, err := readPart(fh)
+	if err != nil {
+		return photos.Saved{}, err
+	}
+	var exifData []byte
+	if exif != nil && exif.Size > 0 {
+		exifData, _ = readPart(exif)
 	}
 	return s.store.Ingest(data, exifData, s.cfg.KeepOriginals, s.cfg.ThumbSize)
 }

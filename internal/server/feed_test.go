@@ -116,16 +116,20 @@ func TestGridPaginationKeepsView(t *testing.T) {
 	}
 }
 
-func TestLeadTileOnlyInBusyMonths(t *testing.T) {
+// The grid is a plain run of tiles, newest first: no month headings, no dates, no large tiles.
+func TestGridHasNoDatesOrHeadings(t *testing.T) {
 	h := newTestServer(t, false)
 	c := loginCookie(t, h)
-	createPost(t, h, c, "quiet", "2026-09-01T10:00", "")
-	for i := 0; i < leadMin; i++ {
-		createPost(t, h, c, "busy", fmt.Sprintf("2026-10-%02dT10:00", i+1), "")
-	}
+	createPost(t, h, c, "older", "2026-09-01T10:00", "")
+	createPost(t, h, c, "newer", "2026-10-01T10:00", "")
 	_, grid := get(t, h, c, "/?view=grid")
-	if n := strings.Count(grid, `class="tile lead"`); n != 1 {
-		t.Errorf("%d lead tiles, want 1 (only the busy month's first)", n)
+	for _, bad := range []string{`class="month"`, "tile lead", "<small>", "October 2026", "1 October 2026"} {
+		if strings.Contains(grid, bad) {
+			t.Errorf("grid contains %q", bad)
+		}
+	}
+	if strings.Count(grid, `class="tile"`) != 2 {
+		t.Errorf("want 2 plain tiles")
 	}
 }
 

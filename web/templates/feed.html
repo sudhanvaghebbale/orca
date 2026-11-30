@@ -18,24 +18,36 @@
 </div>
 {{end}}
 
+{{/* The play badge and length shown on a video's poster. Needs the photo: .Duration. */}}
+{{define "vbadge"}}<span class="badge vid">{{template "ic" "play"}}{{duration .Duration}}</span>{{end}}
+
 {{/* One page of memories. htmx swaps the "more" sentinel for the next page as it scrolls into view. */}}
 {{define "page"}}
 {{$grid := .Grid}}
 {{range .Items}}
-  {{if .Heading}}<h2 class="month"><span>{{.Heading}}</span><small>{{.MonthCount}}</small></h2>{{end}}
+  {{if and .Heading (not $grid)}}<h2 class="month"><span>{{.Heading}}</span><small>{{.MonthCount}}</small></h2>{{end}}
   {{if $grid}}
-    <a id="m{{.ID}}" class="tile{{if .Lead}} lead{{end}}" href="/p/{{.ID}}" hx-get="/p/{{.ID}}" hx-target="#modal-body">
-      {{if .Photos}}{{with index .Photos 0}}<img src="/photos/{{.ID}}/thumb?v={{.File}}" alt="" loading="lazy" decoding="async">{{end}}{{else}}<span class="note">{{.Excerpt}}</span>{{end}}
+    <a id="m{{.ID}}" class="tile" href="/p/{{.ID}}" hx-get="/p/{{.ID}}" hx-target="#modal-body">
+      {{if .Photos}}{{with index .Photos 0}}<img src="/photos/{{.ID}}/thumb?v={{.File}}" alt="" loading="lazy" decoding="async">{{if .Video}}{{template "vbadge" .}}{{end}}{{end}}{{else}}<span class="note">{{.Excerpt}}</span>{{end}}
       {{if gt (len .Photos) 1}}<span class="badge">{{template "ic" "layers"}}{{len .Photos}}</span>{{end}}
-      <span class="cap"><b>{{.Title}}</b><small>{{.DateLabel}}</small></span>
+      {{if .Location}}<span class="cap"><b>{{.Location}}</b></span>{{end}}
     </a>
   {{else}}
     <article id="m{{.ID}}" class="card">
+      {{$post := .}}
       {{if .Photos}}
-        <a class="photo" href="/p/{{.ID}}" hx-get="/p/{{.ID}}" hx-target="#modal-body" aria-label="Open {{.Title}}">
-          {{with index .Photos 0}}<img src="/photos/{{.ID}}/thumb?v={{.File}}" alt="" loading="lazy" decoding="async">{{end}}
-          {{if gt (len .Photos) 1}}<span class="badge">{{template "ic" "layers"}}{{len .Photos}}</span>{{end}}
-        </a>
+        <div class="photo{{if gt (len .Photos) 1}} carousel{{end}}"{{if gt (len .Photos) 1}} data-at="start"{{end}}>
+          <div class="strip"{{if gt (len .Photos) 1}} tabindex="0" role="group" aria-roledescription="carousel" aria-label="{{.Title}}: {{len .Photos}} photos"{{end}}>
+            {{range .Photos}}
+              <a class="slide" href="/p/{{$post.ID}}" hx-get="/p/{{$post.ID}}" hx-target="#modal-body" aria-label="Open {{$post.Title}}"><img src="/photos/{{.ID}}/thumb?v={{.File}}" alt="" loading="lazy" decoding="async">{{if .Video}}{{template "vbadge" .}}{{end}}</a>
+            {{end}}
+          </div>
+          {{if gt (len .Photos) 1}}
+            <span class="badge">{{template "ic" "layers"}}<span data-pos>1</span>/{{len .Photos}}</span>
+            <button type="button" class="nav prev" data-slide="-1" aria-label="Previous photo">{{template "ic" "chevron"}}</button>
+            <button type="button" class="nav next" data-slide="1" aria-label="Next photo">{{template "ic" "chevron"}}</button>
+          {{end}}
+        </div>
       {{end}}
       <div class="card-head">
         <div>

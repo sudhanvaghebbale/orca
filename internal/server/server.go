@@ -12,6 +12,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -127,7 +128,11 @@ func (s *Server) Handler() (http.Handler, error) {
 	// Requests without those headers, like curl, pass through.
 	csrf := http.NewCrossOriginProtection()
 
-	return logRequests(securityHeaders(s.cfg.CookieSecure, csrf.Handler(mux))), nil
+	h := securityHeaders(s.cfg.CookieSecure, csrf.Handler(mux))
+	if s.cfg.LANOnly {
+		h = lanOnly(h)
+	}
+	return logRequests(h), nil
 }
 
 func (s *Server) staticHandler(static fs.FS) http.Handler {
@@ -280,6 +285,33 @@ func assetVersion(fsys fs.FS) (string, error) {
 func serverError(w http.ResponseWriter, err error) {
 	slog.Error("render failed", "err", err)
 	http.Error(w, "Internal server error", http.StatusInternalServerError)
+}
+
+// lanOnly answers 403 to anyone not connecting from a private network. It looks only at the TCP peer
+// address, never at X-Forwarded-For, which a client could forge.
+func lanOnly(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !isLocalPeer(r.RemoteAddr) {
+			http.Error(w, "Orca is only available on the home network.", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// isLocalPeer reports whether a "host:port" address is loopback, private (10/8, 172.16/12,
+// 192.168/16, fc00::/7) or link-local.
+func isLocalPeer(remote string) bool {
+	host, _, err := net.SplitHostPort(remote)
+	if err != nil {
+		host = remote
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap()
+	return addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast()
 }
 
 // securityHeaders sets conservative defaults. There is no inline script or style anywhere in the

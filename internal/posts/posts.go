@@ -46,6 +46,8 @@ type Photo struct {
 	TakenAt     string // empty when unknown
 	Lat, Lon    *float64
 	HasOriginal bool
+	Video       bool // a video: its poster is the thumbnail
+	Duration    int  // seconds, videos only
 }
 
 // NewPhoto is a photo ready to be attached to a post.
@@ -56,6 +58,8 @@ type NewPhoto struct {
 	TakenAt     string
 	Lat, Lon    *float64
 	HasOriginal bool
+	Video       bool
+	Duration    int
 	SourceHash  string // content hash of an imported file, so a re-import skips it; empty for uploads
 }
 
@@ -288,9 +292,9 @@ func insertPhotos(ctx context.Context, tx *sql.Tx, postID int64, add []NewPhoto)
 		if ph.SourceHash != "" {
 			hash = ph.SourceHash
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO photos (post_id, position, file, width, height, taken_at, lat, lon, has_original, source_hash)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			postID, pos+i, ph.File, ph.Width, ph.Height, takenAt, ph.Lat, ph.Lon, ph.HasOriginal, hash); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO photos (post_id, position, file, width, height, taken_at, lat, lon, has_original, video, duration, source_hash)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			postID, pos+i, ph.File, ph.Width, ph.Height, takenAt, ph.Lat, ph.Lon, ph.HasOriginal, ph.Video, ph.Duration, hash); err != nil {
 			return err
 		}
 	}
@@ -364,14 +368,14 @@ func PhotoImported(ctx context.Context, db *sql.DB, hash string) (bool, error) {
 	return n > 0, err
 }
 
-const photoCols = `id, file, width, height, taken_at, lat, lon, has_original`
+const photoCols = `id, file, width, height, taken_at, lat, lon, has_original, video, duration`
 
 // scanPhoto reads photoCols; lead receives any columns selected before them.
 func scanPhoto(row scanner, lead ...any) (Photo, error) {
 	var ph Photo
 	var takenAt sql.NullString
 	var lat, lon sql.NullFloat64
-	dest := append(lead, &ph.ID, &ph.File, &ph.Width, &ph.Height, &takenAt, &lat, &lon, &ph.HasOriginal)
+	dest := append(lead, &ph.ID, &ph.File, &ph.Width, &ph.Height, &takenAt, &lat, &lon, &ph.HasOriginal, &ph.Video, &ph.Duration)
 	if err := row.Scan(dest...); err != nil {
 		return ph, err
 	}
