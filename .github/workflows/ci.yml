@@ -1,0 +1,75 @@
+# Runs on every push and pull request: formatting, vet, tests (with the race detector and ffmpeg,
+# so the video tests run instead of skipping), static builds, and the Docker image.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch cancels the run still going for the older one.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Lint, test and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "These files need gofmt:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: go.mod is tidy
+        run: |
+          go mod tidy
+          git diff --exit-code go.mod go.sum
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: Test
+        run: go test -race -count=1 ./...
+
+      - name: Build static binaries
+        run: CGO_ENABLED=0 go build -trimpath -o bin/ ./cmd/orca ./cmd/orca-import
+
+  docker:
+    name: Docker image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: docker build -t orca:ci .
+
+      - name: Starts and answers
+        run: |
+          docker run -d --name orca -p 127.0.0.1:3000:3000 orca:ci
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/setup || true)
+            [ "$code" = 200 ] && echo "setup page is up" && exit 0
+            sleep 1
+          done
+          echo "Orca didn't answer on /setup (last status: $code)"
+          docker logs orca
+          exit 1

@@ -1,0 +1,56 @@
+{{/* Settings, shown in the dialog on the main page (or on its own page when opened directly). */}}
+{{define "main"}}
+<div class="settings">
+  <header class="sheet-head">
+    <a class="textbtn" href="/" data-close>Done</a>
+    <h1>Settings</h1>
+    <span></span>
+  </header>
+
+  <form class="sect" method="post" action="/settings/account" hx-post="/settings/account" hx-target="#modal-body">
+    <h2>Account</h2>
+    <p class="lead">Your password also decrypts your memories. There is no reset: if you forget it, they can't be recovered.</p>
+    <label class="field"><span class="lbl">Username</span><input name="username" value="{{.Username}}" autocomplete="username" autocapitalize="none" autocorrect="off" maxlength="100" required></label>
+    <label class="field"><span class="lbl">New password</span><input name="password" type="password" autocomplete="new-password" minlength="{{.MinPassword}}" placeholder="Leave blank to keep it"></label>
+    <label class="field"><span class="lbl">Repeat new password</span><input name="confirm" type="password" autocomplete="new-password" minlength="{{.MinPassword}}"></label>
+    <label class="field"><span class="lbl">Current password</span><input name="current" type="password" autocomplete="current-password" required></label>
+    {{if .AccountError}}<p class="error" role="alert">{{.AccountError}}</p>{{end}}
+    {{if .AccountSaved}}<p class="saved" role="status">{{.AccountSaved}}</p>{{end}}
+    <div class="sect-foot"><button class="btn" type="submit">Update account</button></div>
+  </form>
+
+  <form class="sect" method="post" action="/settings" hx-post="/settings" hx-target="#modal-body">
+    <h2>Photos</h2>
+    <label class="field">
+      <span class="val">Keep originals<small class="hint">Uploads and keeps each photo's full-size original. Off, photos are shrunk to 2000 px before uploading.</small></span>
+      <input class="switch" type="checkbox" name="keep_originals" role="switch"{{if .S.KeepOriginals}} checked{{end}}>
+    </label>
+    <label class="field">
+      <span class="val">Thumbnail size<small class="hint">Long edge of new thumbnails.</small></span>
+      <input class="num" type="number" name="thumb_size" value="{{.S.ThumbSize}}" min="{{.Limits.MinThumb}}" max="{{.Limits.MaxThumb}}" inputmode="numeric" required><span class="unit">px</span>
+    </label>
+    <label class="field">
+      <span class="val">Upload limit<small class="hint">Largest upload at once, photos and videos together.</small></span>
+      <input class="num" type="number" name="max_upload_mb" value="{{.S.MaxUploadMB}}" min="{{.Limits.MinUpload}}" max="{{.Limits.MaxUpload}}" inputmode="numeric" required><span class="unit">MB</span>
+    </label>
+
+    <h2>Access</h2>
+    <label class="field">
+      <span class="val">Sign-ins last<small class="hint">Applies from the next sign-in.</small></span>
+      <input class="num" type="number" name="session_days" value="{{.S.SessionDays}}" min="{{.Limits.MinDays}}" max="{{.Limits.MaxDays}}" inputmode="numeric" required><span class="unit">days</span>
+    </label>
+    <label class="field">
+      <span class="val">Home network only<small class="hint">Refuses anyone connecting from the internet, even if your router forwards a port to Orca.</small></span>
+      <input class="switch" type="checkbox" name="lan_only" role="switch"{{if .S.LANOnly}} checked{{end}}>
+    </label>
+    <label class="field">
+      <span class="val">Behind a reverse proxy<small class="hint">Trust the proxy's X-Forwarded-For and X-Forwarded-Proto headers. Only turn this on if Caddy, nginx or similar sits in front of Orca; otherwise visitors could fake their address.</small></span>
+      <input class="switch" type="checkbox" name="trust_proxy" role="switch"{{if .S.TrustProxy}} checked{{end}}>
+    </label>
+    <p class="lead">{{if .HTTPS}}This visit is over HTTPS, so the sign-in cookie is secure.{{else}}This visit is over plain HTTP. Serve Orca over HTTPS (for example through a reverse proxy) to keep the sign-in cookie off the network.{{end}}</p>
+    {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+    {{if .Saved}}<p class="saved" role="status">{{.Saved}}</p>{{end}}
+    <div class="sect-foot"><button class="btn" type="submit">Save settings</button></div>
+  </form>
+</div>
+{{end}}

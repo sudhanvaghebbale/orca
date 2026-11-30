@@ -1,0 +1,18 @@
+{{define "main"}}
+<main class="signin">
+  <h1 class="brand">Orca</h1>
+  <p class="tagline">Set up your private memories.</p>
+  <form method="post" action="/setup">
+    <label class="vh" for="username">Username</label>
+    <input class="fld" id="username" name="username" value="{{.Username}}" placeholder="Username" autocomplete="username" autocapitalize="none" autocorrect="off" maxlength="100" required {{if not .Error}}autofocus{{end}}>
+    <label class="vh" for="password">Password</label>
+    <input class="fld" id="password" name="password" type="password" placeholder="Password, at least {{.MinPassword}} characters" autocomplete="new-password" minlength="{{.MinPassword}}" required {{if .Error}}autofocus{{end}}>
+    <label class="vh" for="confirm">Repeat the password</label>
+    <input class="fld" id="confirm" name="confirm" type="password" placeholder="Repeat the password" autocomplete="new-password" minlength="{{.MinPassword}}" required>
+    {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+    {{if .Legacy}}<p class="lead">Your existing memories will be encrypted with this password, and the unencrypted copy deleted.</p>{{end}}
+    <button class="btn" type="submit">{{if .Legacy}}Encrypt and continue{{else}}Create library{{end}}</button>
+  </form>
+  <p class="fine">{{template "ic" "lock"}}Your password encrypts everything. If you forget it, there is no way back in.</p>
+</main>
+{{end}}

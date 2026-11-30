@@ -1,0 +1,34 @@
+{{/* The new/edit form, shown in the dialog on the main page (or on its own page when opened directly). */}}
+{{define "main"}}
+<form class="composer" method="post" action="{{.Action}}" enctype="multipart/form-data" data-upload{{if .KeepOriginals}} data-keep-originals{{end}}>
+  <header class="sheet-head">
+    <a class="textbtn" href="/" data-close>Cancel</a>
+    <h1>{{.Heading}}</h1>
+    <button class="textbtn save" type="submit">Save</button>
+  </header>
+  <progress max="100" value="0" hidden></progress>
+  <p class="note" data-note hidden></p>
+  <p class="error" role="alert" data-error{{if not .Error}} hidden{{end}}>{{.Error}}</p>
+
+  <div class="thumbs" data-thumbs>
+    {{range .Photos}}
+      <label class="thumb">
+        <input class="vh" type="checkbox" name="remove" value="{{.ID}}">
+        <span class="vh">Remove this photo</span>
+        <img src="/photos/{{.ID}}/thumb?v={{.File}}" alt="">
+        <span class="x" aria-hidden="true">{{template "ic" "x"}}</span>
+        <span class="gone" aria-hidden="true">Removed</span>
+      </label>
+    {{end}}
+    <label class="thumb add" for="photo-input"><span class="vh">Add photos or videos</span>{{template "ic" "plus"}}</label>
+  </div>
+  <input class="vh" type="file" id="photo-input" name="photo" accept="image/*,video/*" multiple>
+
+  <label class="vh" for="caption">Caption</label>
+  <textarea class="cap-input" id="caption" name="caption" rows="5" maxlength="5000" placeholder="Write a caption…">{{.Form.Caption}}</textarea>
+
+  <label class="field">{{template "ic" "pin"}}<input name="location" value="{{.Form.Location}}" maxlength="200" placeholder="Add location" autocomplete="off" aria-label="Location"></label>
+  <label class="field">{{template "ic" "calendar"}}<span class="val"><input name="date" type="datetime-local" value="{{.Form.Date}}" {{if not .DateOptional}}required{{end}} aria-label="Date and time">{{if .DateOptional}}<small class="hint">Leave blank to use the first photo's date, or now</small>{{end}}</span></label>
+  <label class="field">{{template "ic" "hash"}}<input name="tags" value="{{.Form.Tags}}" placeholder="Add tags, like beach or road-trip" autocapitalize="none" autocomplete="off" aria-label="Tags"></label>
+</form>
+{{end}}

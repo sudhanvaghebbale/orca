@@ -1,0 +1,20 @@
+{{define "main"}}
+<main class="signin">
+  <h1 class="brand">Orca</h1>
+  <p class="tagline">{{if .Locked}}Your memories are encrypted. Sign in to unlock them.{{else}}Your private memories.{{end}}</p>
+  {{template "login_form" .}}
+  <p class="fine">{{template "ic" "lock"}}Private. Only you can see this.</p>
+</main>
+{{end}}
+
+{{/* Swapped in place by htmx when a login attempt fails; also rendered inside the full page. */}}
+{{define "login_form"}}
+<form method="post" action="/login" hx-post="/login" hx-target="this" hx-swap="outerHTML">
+  <label class="vh" for="username">Username</label>
+  <input class="fld" id="username" name="username" value="{{.Username}}" placeholder="Username" autocomplete="username" autocapitalize="none" autocorrect="off" required {{if not .Error}}autofocus{{end}}>
+  <label class="vh" for="password">Password</label>
+  <input class="fld" id="password" name="password" type="password" placeholder="Password" autocomplete="current-password" required {{if .Error}}autofocus{{end}}>
+  {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+  <button class="btn" type="submit">Sign in</button>
+</form>
+{{end}}

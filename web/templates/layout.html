@@ -1,0 +1,89 @@
+{{define "layout"}}<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>{{if .Title}}{{.Title}} · {{end}}Orca</title>
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#fbfbfa" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0e1114" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Orca">
+  <meta name="robots" content="noindex, nofollow">
+  <!-- htmx would otherwise inject an inline <style>, which our CSP forbids. -->
+  <meta name="htmx-config" content='{"includeIndicatorStyles":false}'>
+  <link rel="icon" href="/static/icons/icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
+  <link rel="manifest" href="/static/manifest.webmanifest">
+  <link rel="preload" href="/static/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="{{asset "/static/styles.css"}}">
+  <script src="{{asset "/static/htmx.min.js"}}" defer></script>
+  <script src="{{asset "/static/app.js"}}" defer></script>
+</head>
+<body>
+{{template "icons"}}
+{{if .App}}
+<header class="bar">
+  <div class="bar-in">
+    <a class="wordmark" href="/">Orca</a>
+    <form class="search" action="/" role="search">
+      {{template "ic" "search"}}
+      <input type="search" name="q" value="{{.Query}}" placeholder="Search captions, places and tags" aria-label="Search memories" enterkeyhint="search" autocomplete="off">
+      {{if .Grid}}<input type="hidden" name="view" value="grid">{{end}}
+    </form>
+    <div class="bar-end">
+      <nav class="toggle" aria-label="View">
+        <a href="{{feedURL .Query false ""}}" aria-label="Feed view"{{if not .Grid}} aria-current="page"{{end}}>{{template "ic" "feed"}}</a>
+        <a href="{{feedURL .Query true ""}}" aria-label="Grid view"{{if .Grid}} aria-current="page"{{end}}>{{template "ic" "grid"}}</a>
+      </nav>
+      <a class="btn" href="/new" hx-get="/new" hx-target="#modal-body">{{template "ic" "plus"}}<span>New memory</span></a>
+      <a class="icon-btn" href="/settings" hx-get="/settings" hx-target="#modal-body" aria-label="Settings">{{template "ic" "settings"}}</a>
+      <form method="post" action="/logout"><button class="icon-btn" type="submit" aria-label="Log out">{{template "ic" "logout"}}</button></form>
+    </div>
+  </div>
+</header>
+<main class="wrap">{{template "main" .}}</main>
+<dialog id="modal" aria-label="Memory"><div id="modal-body"></div></dialog>
+{{else}}
+{{template "main" .}}
+{{end}}
+</body>
+</html>
+{{end}}
+
+{{/* ic renders an icon from the sprite below: {{template "ic" "search"}} */}}
+{{define "ic"}}<svg class="ic" aria-hidden="true"><use href="#i-{{.}}"/></svg>{{end}}
+
+{{define "icons"}}
+<svg width="0" height="0" class="sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 5 5"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></symbol>
+  <symbol id="i-feed" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="7" rx="1.8"/><rect x="4" y="13" width="16" height="7" rx="1.8"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20s-7-4.4-9-9a5 5 0 0 1 9-3 5 5 0 0 1 9 3c-2 4.6-9 9-9 9z"/></symbol>
+  <symbol id="i-pencil" viewBox="0 0 24 24"><path d="m4 20 1-4L16.5 4.5a2 2 0 0 1 3 3L8 19z"/><path d="m14 7 3 3"/></symbol>
+  <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h4M16 8l4 4-4 4M20 12H9"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><rect x="8" y="3" width="13" height="13" rx="3"/><path d="M16 20H7a3 3 0 0 1-3-3V8"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="m4 18 5-5 4 4 3-3 4 4"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0C18.5 15.4 12 21 12 21z"/><circle cx="12" cy="10" r="2.3"/></symbol>
+  <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></symbol>
+  <symbol id="i-hash" viewBox="0 0 24 24"><path d="M9 4 7 20M17 4l-2 16M4 9h16M3.5 15h16"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2.2"/><circle cx="8" cy="17" r="2.2"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2.2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+</svg>
+{{end}}
+
+{{/* A memory's tags as links that search for them. */}}
+{{define "tags"}}{{range .}}<a class="tag" href="/?q={{.}}">#{{.}}</a>{{end}}{{end}}
+
+{{/* A memory's heart. Needs .ID and .Favorite; htmx replaces it in place, and it works as a plain form too. */}}
+{{define "heart"}}
+<form class="heart-form" method="post" action="/p/{{.ID}}/favourite" hx-post="/p/{{.ID}}/favourite" hx-target="this" hx-swap="outerHTML">
+  <input type="hidden" name="on" value="{{if .Favorite}}0{{else}}1{{end}}">
+  <button class="icon-btn heart{{if .Favorite}} on{{end}}" type="submit" aria-pressed="{{if .Favorite}}true{{else}}false{{end}}" aria-label="{{if .Favorite}}Remove from favourites{{else}}Add to favourites{{end}}">{{template "ic" "heart"}}</button>
+</form>
+{{end}}

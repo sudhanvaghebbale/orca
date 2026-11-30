@@ -1,0 +1,51 @@
+# Run Orca with Docker Compose:
+#
+#   docker compose up -d --build
+#
+# Then open http://localhost:3000 and set up your account. Nothing is configured here: the account
+# and every setting live in the "orca-data" volume, encrypted where it matters, and are changed on
+# Orca's Settings page. After a restart, sign in once to unlock the library.
+
+name: orca
+
+services:
+  orca:
+    build: .
+    image: orca
+    restart: unless-stopped
+    ports:
+      # Reachable from other devices on your network. Behind an HTTPS reverse proxy, use
+      # "127.0.0.1:3000:3000" so only the proxy can reach it. The first number is the host port.
+      - "3000:3000"
+    volumes:
+      - orca-data:/data
+    # Nothing here needs more than the volume and a scratch folder for large uploads.
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    # Orca is a single Go process; this stops a runaway from exhausting the host's process table.
+    pids_limit: 256
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 15s
+
+  # Imports a folder of photos. Not started with the app; run it when you need it (it asks for your
+  # Orca password to unlock the library):
+  #
+  #   PHOTOS_DIR=~/Pictures/2019 docker compose run --rm import -dry-run /in
+  #   PHOTOS_DIR=~/Pictures/2019 docker compose run --rm import -tags "trip, 2019" /in
+  import:
+    profiles: ["tools"]
+    build: .
+    image: orca
+    entrypoint: ["/orca-import", "-data", "/data"]
+    stdin_open: true
+    tty: true
+    volumes:
+      - orca-data:/data
+      - ${PHOTOS_DIR:-./import}:/in:ro
+
+volumes:
+  orca-data:

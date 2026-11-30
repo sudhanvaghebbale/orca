@@ -1,0 +1,29 @@
+{{/* A memory, shown in the dialog on the main page (or on its own page when opened directly). */}}
+{{define "main"}}
+<div class="memory{{if not .Post.Photos}} solo{{end}}">
+  {{if .Post.Photos}}
+    <div class="media">{{range .Post.Photos}}{{if .Video}}<video controls playsinline preload="metadata" poster="/photos/{{.ID}}/thumb?v={{.File}}" src="/photos/{{.ID}}/full?v={{.File}}"></video>{{else}}<img src="/photos/{{.ID}}/full?v={{.File}}" alt="" loading="lazy" decoding="async">{{end}}{{end}}</div>
+  {{end}}
+  <aside class="side">
+    <div class="side-head">
+      <div>
+        <h2>{{.Post.Title}}</h2>
+        <p class="date">{{.Post.DateLong}}</p>
+      </div>
+      <a class="icon-btn" href="/" data-close aria-label="Close">{{template "ic" "x"}}</a>
+    </div>
+    {{if .Post.Caption}}<p class="caption">{{.Post.Caption}}</p>{{end}}
+    {{if .Post.Tags}}<p class="tags">{{template "tags" .Post.Tags}}</p>{{end}}
+    {{if .Post.Originals}}
+      <p class="originals">Originals: {{range .Post.Originals}}<a href="/photos/{{.ID}}/original?v={{.File}}" download>Photo {{.Num}}</a> {{end}}</p>
+    {{end}}
+    <div class="side-foot">
+      {{template "heart" .Post}}
+      <a class="btn quiet" href="/p/{{.Post.ID}}/edit" hx-get="/p/{{.Post.ID}}/edit" hx-target="#modal-body">Edit</a>
+      <form method="post" action="/p/{{.Post.ID}}/delete" hx-post="/p/{{.Post.ID}}/delete" hx-confirm="Delete this memory? This can't be undone.">
+        <button class="btn quiet danger" type="submit">Delete</button>
+      </form>
+    </div>
+  </aside>
+</div>
+{{end}}
