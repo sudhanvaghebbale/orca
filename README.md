@@ -177,8 +177,8 @@ tools/               genicons.go, which redraws the app icons
 - The server re-encodes every photo (upright, EXIF stripped) into a display size and a thumbnail
   under `UPLOADS_DIR`, and reads the capture time and GPS from EXIF first.
 - A post with no date entered takes its date from its first photo's capture time, otherwise now.
-- GPS is stored only when "Keep the photos' GPS location" is ticked (default from
-  `STORE_GPS_DEFAULT`); the served files never contain EXIF either way.
+- The capture time and GPS location are kept with each photo in the database; the served files never
+  contain EXIF.
 - Supported formats: JPEG, PNG, GIF, WebP. HEIC isn't decoded by Go; iPhones convert it to JPEG
   when choosing photos in Safari, and browsers that can decode it resize it to JPEG first.
 - Images over 64 megapixels are refused.
@@ -196,7 +196,6 @@ tools/               genicons.go, which redraws the app icons
 - Skips files it has imported before (matched by content, not name), and identical copies within the
   folder, so it is safe to run again after adding more photos. Run it while the server is up or down.
 - Uses the same settings as the server: `KEEP_ORIGINALS`, `THUMB_SIZE`, `DB_PATH`, `UPLOADS_DIR`.
-  GPS follows `STORE_GPS_DEFAULT`; pass `-gps` or `-gps=false` to override it.
 - Exits non-zero if any file couldn't be imported (for example a corrupt image). The rest are still
   imported, and the message says which were skipped.
 

@@ -21,7 +21,6 @@ func main() {
 	log.SetFlags(0)
 	envFile := flag.String("env", ".env", "path to a .env file (optional)")
 	dryRun := flag.Bool("dry-run", false, "report what would be imported, without importing it (still opens the database to check for duplicates)")
-	gps := flag.Bool("gps", false, "keep the photos' GPS location (default: the STORE_GPS_DEFAULT setting)")
 	tags := flag.String("tags", "", "tags to add to every imported post, e.g. \"trip, 2019\"")
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "Usage: orca-import [flags] <folder>\n\n")
@@ -44,13 +43,6 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	storeGPS := cfg.StoreGPSDefault
-	flag.Visit(func(f *flag.Flag) {
-		if f.Name == "gps" {
-			storeGPS = *gps
-		}
-	})
-
 	database, err := db.Open(cfg.DBPath)
 	if err != nil {
 		log.Fatal(err)
@@ -65,7 +57,6 @@ func main() {
 	defer stop()
 
 	res, err := importer.Run(ctx, database, store, dir, importer.Options{
-		StoreGPS:      storeGPS,
 		KeepOriginals: cfg.KeepOriginals,
 		ThumbSize:     cfg.ThumbSize,
 		Tags:          posts.ParseTags(*tags),

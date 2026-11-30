@@ -30,10 +30,9 @@ type Config struct {
 	// loopback, Docker), so Orca stays unreachable from the internet even if a port is forwarded.
 	LANOnly bool
 
-	KeepOriginals   bool
-	StoreGPSDefault bool
-	ThumbSize       int
-	MaxUploadMB     int
+	KeepOriginals bool
+	ThumbSize     int
+	MaxUploadMB   int
 
 	DBPath     string
 	UploadsDir string
@@ -128,7 +127,6 @@ func LoadStorage() (*Config, error) {
 
 func (c *Config) loadStorage(problems *[]string) {
 	c.KeepOriginals = boolEnv("KEEP_ORIGINALS", false, problems)
-	c.StoreGPSDefault = boolEnv("STORE_GPS_DEFAULT", false, problems)
 	c.ThumbSize = intEnv("THUMB_SIZE", 800, problems)
 	c.DBPath = strEnv("DB_PATH", "./data/photos.db")
 	c.UploadsDir = strEnv("UPLOADS_DIR", "./data/uploads")

@@ -107,7 +107,7 @@ func TestUploadCreatesPostFromPhotoAndServesIt(t *testing.T) {
 	e := newTestEnv(t, false, nil)
 	c := loginCookie(t, e.h)
 
-	// No caption and no date: the post takes its date from the photo's EXIF. GPS switch is off.
+	// No caption and no date: the post takes its date from the photo's EXIF.
 	upload := phototest.WithExif(phototest.JPEG(t, 2400, 1600), phototest.ExifSegment(1, true))
 	rec := e.upload(t, c, "/new", url.Values{"caption": {""}, "date": {""}}, []filePart{{"photo", "IMG_1.jpg", upload}})
 	if rec.Code != http.StatusSeeOther {
@@ -153,12 +153,12 @@ func TestUploadCreatesPostFromPhotoAndServesIt(t *testing.T) {
 		}
 	}
 
-	// GPS was dropped, the capture time kept, and only the two derived files are on disk.
+	// The capture time and GPS were kept, and only the two derived files are on disk.
 	p, err := posts.Get(t.Context(), e.db, postIDFromLocation(t, loc))
 	if err != nil || len(p.Photos) != 1 {
 		t.Fatal(p, err)
 	}
-	if ph := p.Photos[0]; ph.Lat != nil || ph.Lon != nil || ph.TakenAt != phototest.TakenAt || ph.HasOriginal {
+	if ph := p.Photos[0]; ph.Lat == nil || ph.Lon == nil || ph.TakenAt != phototest.TakenAt || ph.HasOriginal {
 		t.Errorf("stored photo: %+v", ph)
 	}
 	if n := fileCount(t, e.uploads); n != 2 {
@@ -166,12 +166,12 @@ func TestUploadCreatesPostFromPhotoAndServesIt(t *testing.T) {
 	}
 }
 
-func TestGPSStoredOnlyWhenSwitchedOn(t *testing.T) {
+func TestGPSStoredFromExif(t *testing.T) {
 	e := newTestEnv(t, false, nil)
 	c := loginCookie(t, e.h)
 	upload := phototest.WithExif(phototest.JPEG(t, 100, 100), phototest.ExifSegment(1, true))
 
-	rec := e.upload(t, c, "/new", url.Values{"caption": {"with gps"}, "store_gps": {"on"}}, []filePart{{"photo", "a.jpg", upload}})
+	rec := e.upload(t, c, "/new", url.Values{"caption": {"with gps"}}, []filePart{{"photo", "a.jpg", upload}})
 	p, err := posts.Get(t.Context(), e.db, postIDFromLocation(t, rec.Header().Get("Location")))
 	if err != nil || len(p.Photos) != 1 || p.Photos[0].Lat == nil || p.Photos[0].Lon == nil {
 		t.Fatalf("GPS not stored: %+v, %v", p.Photos, err)
@@ -190,7 +190,7 @@ func TestBrowserResizedUploadWithSeparateExif(t *testing.T) {
 		photoPart(t, "resized.jpg", 600, 400),
 		{"exif", "exif.jpg", phototest.ExifOnly(phototest.ExifSegment(1, true))},
 	}
-	rec := e.upload(t, c, "/new", url.Values{"caption": {"hi"}, "store_gps": {"on"}}, files, jsonAccept)
+	rec := e.upload(t, c, "/new", url.Values{"caption": {"hi"}}, files, jsonAccept)
 	if rec.Code != 200 || rec.Header().Get("Content-Type") != "application/json" {
 		t.Fatalf("code=%d type=%q body=%s", rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
 	}

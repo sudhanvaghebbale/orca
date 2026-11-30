@@ -51,27 +51,26 @@ type formData struct {
 	Photos                 []posts.Photo // existing photos (edit only)
 	DateOptional           bool
 	KeepOriginals          bool
-	StoreGPS               bool
 }
 
 // --- forms ---
 
-func (s *Server) newForm(v formValues, storeGPS bool, errMsg string) formData {
+func (s *Server) newForm(v formValues, errMsg string) formData {
 	return formData{
 		base: base{Title: "New memory", App: true}, Heading: "New memory", Action: "/new",
-		Error: errMsg, Form: v, DateOptional: true, KeepOriginals: s.cfg.KeepOriginals, StoreGPS: storeGPS,
+		Error: errMsg, Form: v, DateOptional: true, KeepOriginals: s.cfg.KeepOriginals,
 	}
 }
 
-func (s *Server) editForm(p posts.Post, v formValues, storeGPS bool, errMsg string) formData {
+func (s *Server) editForm(p posts.Post, v formValues, errMsg string) formData {
 	return formData{
 		base: base{Title: "Edit memory", App: true}, Heading: "Edit memory", Action: "/p/" + strconv.FormatInt(p.ID, 10),
-		Error: errMsg, Form: v, Photos: p.Photos, KeepOriginals: s.cfg.KeepOriginals, StoreGPS: storeGPS,
+		Error: errMsg, Form: v, Photos: p.Photos, KeepOriginals: s.cfg.KeepOriginals,
 	}
 }
 
 func (s *Server) handleNewForm(w http.ResponseWriter, r *http.Request) {
-	s.r.show(w, r, http.StatusOK, "post_form", s.newForm(formValues{}, s.cfg.StoreGPSDefault, ""))
+	s.r.show(w, r, http.StatusOK, "post_form", s.newForm(formValues{}, ""))
 }
 
 func (s *Server) handleEditForm(w http.ResponseWriter, r *http.Request) {
@@ -81,15 +80,14 @@ func (s *Server) handleEditForm(w http.ResponseWriter, r *http.Request) {
 	}
 	s.r.show(w, r, http.StatusOK, "post_form", s.editForm(p, formValues{
 		Caption: p.Caption, Location: p.Location, Date: p.Date, Tags: strings.Join(p.Tags, ", "),
-	}, s.cfg.StoreGPSDefault, ""))
+	}, ""))
 }
 
-// submission is a parsed create/edit form: the text fields, the GPS switch and the ids of
+// submission is a parsed create/edit form: the text fields and the ids of
 // existing photos to remove. Uploaded files stay in r.MultipartForm until ingestUploads.
 type submission struct {
 	formValues
-	storeGPS bool
-	remove   []int64
+	remove []int64
 }
 
 func (s *Server) readSubmission(w http.ResponseWriter, r *http.Request) (submission, bool) {
@@ -111,7 +109,6 @@ func (s *Server) readSubmission(w http.ResponseWriter, r *http.Request) (submiss
 			Date:     r.PostFormValue("date"),
 			Tags:     r.PostFormValue("tags"),
 		},
-		storeGPS: r.PostFormValue("store_gps") == "on",
 	}
 	for _, v := range r.PostForm["remove"] {
 		if id, err := strconv.ParseInt(v, 10, 64); err == nil {
@@ -123,9 +120,8 @@ func (s *Server) readSubmission(w http.ResponseWriter, r *http.Request) (submiss
 
 // ingestUploads processes every non-empty "photo" part (photos and videos alike). The browser sends a matching "exif" part
 // for each photo (the EXIF it read from the original before shrinking it); both lists are in the
-// same order. GPS is dropped here unless the post's switch is on. If any photo fails, the ones
-// already written are removed.
-func (s *Server) ingestUploads(r *http.Request, storeGPS bool) ([]posts.NewPhoto, error) {
+// same order. If any photo fails, the ones already written are removed.
+func (s *Server) ingestUploads(r *http.Request) ([]posts.NewPhoto, error) {
 	if r.MultipartForm == nil {
 		return nil, nil
 	}
@@ -149,10 +145,8 @@ func (s *Server) ingestUploads(r *http.Request, storeGPS bool) ([]posts.NewPhoto
 		}
 		np := posts.NewPhoto{
 			File: saved.File, Width: saved.Width, Height: saved.Height,
-			TakenAt: saved.Meta.TakenAt, HasOriginal: saved.HasOriginal, Video: saved.Video, Duration: saved.Duration,
-		}
-		if storeGPS {
-			np.Lat, np.Lon = saved.Meta.Lat, saved.Meta.Lon
+			TakenAt: saved.Meta.TakenAt, Lat: saved.Meta.Lat, Lon: saved.Meta.Lon,
+			HasOriginal: saved.HasOriginal, Video: saved.Video, Duration: saved.Duration,
 		}
 		added = append(added, np)
 	}
@@ -232,14 +226,14 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	fail := func(msg string) { s.failForm(w, r, s.newForm(sub.formValues, sub.storeGPS, msg)) }
+	fail := func(msg string) { s.failForm(w, r, s.newForm(sub.formValues, msg)) }
 
 	in, err := posts.Clean(sub.Caption, sub.Location, sub.Date, sub.Tags, true)
 	if err != nil {
 		fail(err.Error())
 		return
 	}
-	added, err := s.ingestUploads(r, sub.storeGPS)
+	added, err := s.ingestUploads(r)
 	if err != nil {
 		fail(err.Error())
 		return
@@ -266,14 +260,14 @@ func (s *Server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	fail := func(msg string) { s.failForm(w, r, s.editForm(p, sub.formValues, sub.storeGPS, msg)) }
+	fail := func(msg string) { s.failForm(w, r, s.editForm(p, sub.formValues, msg)) }
 
 	in, err := posts.Clean(sub.Caption, sub.Location, sub.Date, sub.Tags, false)
 	if err != nil {
 		fail(err.Error())
 		return
 	}
-	added, err := s.ingestUploads(r, sub.storeGPS)
+	added, err := s.ingestUploads(r)
 	if err != nil {
 		fail(err.Error())
 		return

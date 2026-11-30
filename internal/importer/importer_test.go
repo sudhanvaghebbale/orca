@@ -138,14 +138,6 @@ func TestImportGroupsByDayAndSkipsDuplicates(t *testing.T) {
 	if nov.Photos[0].TakenAt != phototest.TakenAt || nov.Photos[1].TakenAt != "" {
 		t.Errorf("photo order in november post: %+v", nov.Photos)
 	}
-	// GPS is dropped unless asked for.
-	for _, p := range list {
-		for _, ph := range p.Photos {
-			if ph.Lat != nil || ph.Lon != nil {
-				t.Errorf("GPS stored without StoreGPS: %+v", ph)
-			}
-		}
-	}
 }
 
 func TestReimportIsIdempotent(t *testing.T) {
@@ -171,11 +163,11 @@ func TestReimportIsIdempotent(t *testing.T) {
 	}
 }
 
-func TestImportStoresGPSWhenAsked(t *testing.T) {
+func TestImportStoresGPS(t *testing.T) {
 	e := newEnv(t)
 	dir := t.TempDir()
 	write(t, dir, "a1.jpg", phototest.WithExif(phototest.JPEG(t, 120, 80), phototest.ExifSegment(1, true)), time.Time{})
-	e.run(t, dir, Options{StoreGPS: true})
+	e.run(t, dir, Options{})
 
 	list, _, _ := posts.List(context.Background(), e.db, posts.Filter{}, nil, 10)
 	if len(list) != 1 || list[0].Photos[0].Lat == nil {

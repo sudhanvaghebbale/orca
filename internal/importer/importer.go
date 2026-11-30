@@ -19,7 +19,6 @@ import (
 )
 
 type Options struct {
-	StoreGPS      bool
 	KeepOriginals bool
 	ThumbSize     int
 	Tags          []string
@@ -93,10 +92,8 @@ func Run(ctx context.Context, db *sql.DB, store *photos.Store, dir string, opt O
 				if saved, err = store.Ingest(data, nil, opt.KeepOriginals, opt.ThumbSize); err == nil {
 					np := posts.NewPhoto{
 						File: saved.File, Width: saved.Width, Height: saved.Height,
-						TakenAt: saved.Meta.TakenAt, HasOriginal: saved.HasOriginal, SourceHash: c.hash,
-					}
-					if opt.StoreGPS {
-						np.Lat, np.Lon = saved.Meta.Lat, saved.Meta.Lon
+						TakenAt: saved.Meta.TakenAt, Lat: saved.Meta.Lat, Lon: saved.Meta.Lon,
+						HasOriginal: saved.HasOriginal, SourceHash: c.hash,
 					}
 					added = append(added, np)
 					continue
